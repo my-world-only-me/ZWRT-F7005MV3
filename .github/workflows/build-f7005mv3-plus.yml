@@ -92,8 +92,14 @@ jobs:
                  ZWRT/package/zthird/luci-app-oxidns/.github \
                  ZWRT/package/zthird/luci-app-oxidns/scripts
 
-          # luci-theme-maofan：monorepo，只取主题包（不含 luci-app-maofan / maofan-data / maofan-stun）
-          cp -a src-maofan/packages/luci-theme-maofan ZWRT/package/zthird/luci-theme-maofan
+          # luci-theme-maofan：monorepo。主题 + 面板要一起取，四者是配套的：
+          #   luci-theme-maofan  主题外壳（CSS/JS/模板）
+          #   luci-app-maofan    注册 admin/dashboard -> maofan/overview 视图
+          #   maofan-data        ucode 后端 + maofan-collector 服务（app 硬依赖）
+          #   maofan-stun        C 写的 RFC 5780 NAT 探测（可选但强烈建议）
+          for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            cp -a "src-maofan/packages/$p" "ZWRT/package/zthird/$p"
+          done
 
           {
             echo "OXIDNS_SHA=$(git -C src-oxidns rev-parse --short=7 HEAD)"
@@ -148,7 +154,7 @@ jobs:
             zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-
             zwrt-dl-${{ env.DEVICE }}-
 
-      - name: Configure ${{ env.DEVICE_LABEL }} + plugin + theme + dashboard
+      - name: Configure ${{ env.DEVICE_LABEL }} + plugin + maofan suite
         working-directory: ZWRT
         run: |
           cat > .config <<EOF
@@ -161,13 +167,24 @@ jobs:
           CONFIG_PACKAGE_luci-app-oxidns=y
           CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y
           CONFIG_PACKAGE_luci-theme-maofan=y
-          # 主题只提供外壳，首页节点（admin/dashboard）由这个模块注册；缺它则首页 404
+
+          # 猫饭面板四件套。三者的版本号来自同一仓库，必须一起升级：
+          #   luci-app-maofan  注册 admin/dashboard（zzz 前缀，晚于 luci-mod-dashboard 加载，胜出）
+          #   maofan-data      app 的硬依赖，提供 ucode 后端与 maofan-collector 服务
+          #   maofan-stun      C 实现 RFC 5780 NAT 探测，缺它则退回 ucode 实现
+          CONFIG_PACKAGE_luci-app-maofan=y
+          CONFIG_PACKAGE_maofan-data=y
+          CONFIG_PACKAGE_maofan-stun=y
+          # stun.uc 的 ucode 兜底路径 require('socket')，非硬依赖但补上更稳
+          CONFIG_PACKAGE_ucode-mod-socket=y
+
+          # 兜底：若猫饭的 menu.d 加载失败，仍由官方模块注册首页节点
           CONFIG_PACKAGE_luci-mod-dashboard=y
           EOF
 
           check() {
             echo "--- 关键符号"
-            grep -E '^CONFIG_(TARGET_zte|PACKAGE_luci-app-oxidns|PACKAGE_luci-theme|PACKAGE_luci-mod|PACKAGE_luci-i18n-oxidns)' .config | sort
+            grep -E '^CONFIG_(TARGET_zte|PACKAGE_luci-app-oxidns|PACKAGE_luci-theme|PACKAGE_luci-app-maofan|PACKAGE_maofan-|PACKAGE_luci-mod|PACKAGE_ucode-mod|PACKAGE_luci-i18n-oxidns)' .config | sort
             echo "--- 逐个校验"
             FAIL=0
             for sym in \
@@ -176,6 +193,9 @@ jobs:
               CONFIG_PACKAGE_luci-app-oxidns \
               CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn \
               CONFIG_PACKAGE_luci-theme-maofan \
+              CONFIG_PACKAGE_luci-app-maofan \
+              CONFIG_PACKAGE_maofan-data \
+              CONFIG_PACKAGE_maofan-stun \
               CONFIG_PACKAGE_luci-mod-dashboard
             do
               if grep -qx "${sym}=y" .config; then
@@ -199,6 +219,10 @@ jobs:
           CONFIG_PACKAGE_luci-app-oxidns=y
           CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y
           CONFIG_PACKAGE_luci-theme-maofan=y
+          CONFIG_PACKAGE_luci-app-maofan=y
+          CONFIG_PACKAGE_maofan-data=y
+          CONFIG_PACKAGE_maofan-stun=y
+          CONFIG_PACKAGE_ucode-mod-socket=y
           CONFIG_PACKAGE_luci-mod-dashboard=y
           EOF
             make defconfig 2>&1 | tee -a defconfig.log
@@ -230,8 +254,8 @@ jobs:
           man=$(find bin/targets -name '*.manifest' | head -1)
           echo "manifest: $man"
           test -f "$man" || { echo "::error::没找到 manifest"; exit 1; }
-          grep -E 'luci-app-oxidns|luci-theme-maofan|luci-mod-dashboard|luci-i18n-oxidns' "$man" || true
-          for p in luci-app-oxidns luci-theme-maofan luci-mod-dashboard luci-i18n-oxidns-zh-cn; do
+          grep -E 'luci-app-oxidns|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun|luci-mod-dashboard|luci-i18n-oxidns' "$man" || true
+          for p in luci-app-oxidns luci-theme-maofan luci-app-maofan maofan-data maofan-stun luci-mod-dashboard luci-i18n-oxidns-zh-cn; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
@@ -297,9 +321,10 @@ jobs:
 
           - \`luci-app-oxidns\` + \`luci-i18n-oxidns-zh-cn\` — [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) \`${OXIDNS_SHA}\`
           - \`luci-theme-maofan\` — [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) \`${MAOFAN_SHA}\`
-          - \`luci-mod-dashboard\` — 上游 luci feed，提供首页 \`admin/dashboard\` 节点（主题外壳不自带）
+          - \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` — 同上仓库的猫饭面板（首页仪表盘 / ucode 后端 / NAT 探测）
+          - \`luci-mod-dashboard\` — 上游 luci feed，首页节点兜底
 
-          主题在 **系统 → 语言和界面 → 主题** 里切换。
+          登录后首页即猫饭仪表盘；主题可在 **系统 → 语言和界面 → 主题** 里切换。
 
           ### 产物
 

@@ -46,13 +46,22 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 |---|---|---|
 | `luci-app-oxidns` (+ `luci-i18n-oxidns-zh-cn`) | [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) | OxiDNS 的 LuCI 管理界面（DNS 分流/去广告等），核心二进制可在 LuCI 内安装 |
 | `luci-theme-maofan` | [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) | 猫点饭主题（含登录页 / 移动端适配） |
-| `luci-mod-dashboard` | 上游 luci feed | 注册首页 `admin/dashboard` 菜单节点 |
+| `luci-app-maofan` | 同上仓库 | 猫饭首页仪表盘，注册 `admin/dashboard` → `maofan/overview` |
+| `maofan-data` | 同上仓库 | ucode 后端 + `maofan-collector` 服务；**`luci-app-maofan` 的硬依赖** |
+| `maofan-stun` | 同上仓库 | C 实现的 RFC 5780 NAT 类型探测 |
+| `luci-mod-dashboard` | 上游 luci feed | 首页节点兜底 |
 
-> **为什么必须带 `luci-mod-dashboard`**：`luci-theme-maofan` 只是一个**主题外壳**（CSS / JS / 模板），
-> 它自身不注册 `/admin/dashboard` 这个菜单节点。缺了 `luci-mod-dashboard`，登录后会直接看到
-> `No page is registered at '/admin/dashboard'` 的 404。上游默认配置不带这个模块，所以这里显式选中。
-> MaoFan 仓库里的 `luci-app-maofan` 也能提供同名节点（指向它自己的 `maofan/overview` 视图），
-> 但那会连带引入 `maofan-data` / `maofan-stun` 三个包，本仓库只取主题，故改用官方模块兜底。
+> **四个 maofan 包必须同版本一起装。** `luci-app-maofan` 的 Makefile 写死了
+> `DEPENDS:=+luci-base +maofan-data`，首页所有 rpcd 方法（`snapshot` / `connections` /
+> `nat_start` / `static_ip_*` / `settings_save` …）都由 `maofan-data` 实现；只装 app 不装 data
+> 会从 404 变成一片空白或一直转圈。
+>
+> `maofan-stun` 不是硬依赖，但强烈建议装：`stun.uc` 优先调用 `/usr/libexec/maofan-stun`
+> 这个 C 二进制；否则退回纯 ucode 实现，那需要 `ucode-mod-socket`（本仓库也一并选中）。
+>
+> `luci-mod-dashboard` 与 `luci-app-maofan` 都注册 `admin/dashboard`。猫饭的菜单文件是
+> `zzz-luci-app-maofan.json`，后缀 `zzz-` 让它在 `luci-mod-dashboard.json` 之后加载并取胜，
+> 所以首页是猫饭面板；官方模块留作兜底，万一猫饭的 menu.d 加载失败也不会退回 404。
 
 ## 与上游的关系
 
@@ -100,10 +109,13 @@ plus 版 manifest 应包含（`luci-mod-dashboard` 用 feed 日期版本，形�
 luci-app-oxidns - 0.1.0-r1
 luci-i18n-oxidns-zh-cn - 0
 luci-theme-maofan - 1.3.0-r1
+luci-app-maofan - 1.3.0-r1
+maofan-data - 1.3.0-r1
+maofan-stun - 1.3.0-r1
 luci-mod-dashboard - <日期型版本>
 ```
 
-full 版 manifest 应包含（12 个目标包，另含自动带入的中文语言包）：
+full 版 manifest 应包含（15 个目标包，另含自动带入的中文语言包）：
 
 ```
 luci-app-zte-iptv - 2.0.0-r10      zte-iptv-omcproxy - 1.0.0-r2
@@ -111,7 +123,9 @@ zte-iptv-msd - 1.0.0-r3            luci-app-prism - 2.0.0-r12
 luci-app-flowproxy - 1.0.3-r15     dae - 2.1.1-r2
 mcfast - 1                         luci-app-lumen - 1.2.1-r4
 luci-app-oxidns - 0.1.0-r1         luci-i18n-oxidns-zh-cn - 0
-luci-theme-maofan - 1.3.0-r1       luci-mod-dashboard - <日期型版本>
+luci-theme-maofan - 1.3.0-r1       luci-app-maofan - 1.3.0-r1
+maofan-data - 1.3.0-r1             maofan-stun - 1.3.0-r1
+luci-mod-dashboard - <日期型版本>
 ```
 
 full 版构建日志同时确认内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae / mcfast 的 eBPF 依赖它）。
