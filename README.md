@@ -10,8 +10,8 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 
 | 分支 | 工作流 | 内容 | Release tag |
 |---|---|---|---|
-| `main` | `build-f7005mv3-plus.yml` | 上游默认配置 + OxiDNS + MaoFan | `zwrt-F7005MV3-plus-<日期>-<sha>` |
-| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + OxiDNS + MaoFan | `zwrt-F7005MV3-full-<日期>-<sha>` |
+| `main` | `build-f7005mv3-plus.yml` | 上游默认配置 + 猫饭主题与面板 | `zwrt-F7005MV3-plus-<日期>-<sha>` |
+| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + 猫饭主题与面板 | `zwrt-F7005MV3-full-<日期>-<sha>` |
 
 两个工作流的 `push` 触发**按分支隔离**（plus 只听 `main`，full 只听 `full`），
 所以往哪个分支推代码，就只出哪个版本的镜像，互不覆盖。
@@ -44,7 +44,6 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 
 | 包 | 来源 | 说明 |
 |---|---|---|
-| `luci-app-oxidns` (+ `luci-i18n-oxidns-zh-cn`) | [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) | OxiDNS 的 LuCI 管理界面（DNS 分流/去广告等），核心二进制可在 LuCI 内安装 |
 | `luci-theme-maofan` | [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) | 猫点饭主题（含登录页 / 移动端适配） |
 | `luci-app-maofan` | 同上仓库 | 猫饭首页仪表盘，注册 `admin/dashboard` → `maofan/overview` |
 | `maofan-data` | 同上仓库 | ucode 后端 + `maofan-collector` 服务；**`luci-app-maofan` 的硬依赖** |
@@ -99,15 +98,13 @@ plus 版打包后校验 4 个包、full 版校验 12 个包（含内核 BTF）�
 | [#3](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48548600519) | `main` | `fxfall/ZWRT@f85cb71` | ✅ 全绿，已发 Release | 50m |
 | [#1](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48560040812) | `full` | `fxfall/ZWRT@7e5ef9d` | ✅ 全绿，已发 Release | 1h41m |
 
-> 上表是**移除 7Dollar、加入 `luci-mod-dashboard` 之前**的历史记录。
+> 上表是**移除 7Dollar / OxiDNS、集成猫饭面板之前**的历史记录。
 > 这次改动后需重新构建才会产出修正版镜像。
 
-plus 版产物 `*squashfs-sysupgrade.bin` 约 15–16 MB，full 版约 27 MB（多 6 个插件 + BTF）。
+plus 版产物 `*squashfs-sysupgrade.bin` 约 15 MB，full 版约 27 MB（多 6 个插件 + BTF）。
 plus 版 manifest 应包含（`luci-mod-dashboard` 用 feed 日期版本，形如 `25.***.***~<sha>`）：
 
 ```
-luci-app-oxidns - 0.1.0-r1
-luci-i18n-oxidns-zh-cn - 0
 luci-theme-maofan - 1.3.0-r1
 luci-app-maofan - 1.3.0-r1
 maofan-data - 1.3.0-r1
@@ -115,14 +112,13 @@ maofan-stun - 1.3.0-r1
 luci-mod-dashboard - <日期型版本>
 ```
 
-full 版 manifest 应包含（15 个目标包，另含自动带入的中文语言包）：
+full 版 manifest 应包含（13 个目标包，另含自动带入的中文语言包）：
 
 ```
 luci-app-zte-iptv - 2.0.0-r10      zte-iptv-omcproxy - 1.0.0-r2
 zte-iptv-msd - 1.0.0-r3            luci-app-prism - 2.0.0-r12
 luci-app-flowproxy - 1.0.3-r15     dae - 2.1.1-r2
 mcfast - 1                         luci-app-lumen - 1.2.1-r4
-luci-app-oxidns - 0.1.0-r1         luci-i18n-oxidns-zh-cn - 0
 luci-theme-maofan - 1.3.0-r1       luci-app-maofan - 1.3.0-r1
 maofan-data - 1.3.0-r1             maofan-stun - 1.3.0-r1
 luci-mod-dashboard - <日期型版本>

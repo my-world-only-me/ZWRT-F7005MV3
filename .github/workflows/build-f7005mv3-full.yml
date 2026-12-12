@@ -86,15 +86,9 @@ jobs:
       - name: Fetch third-party packages
         run: |
           # 三方包按上游分支实时拉取；需要可复现就换成 --branch <tag> 或 ^<commit> 写法。
-          git clone --depth 1 --branch main https://github.com/svenshi/luci-app-oxidns.git src-oxidns
           git clone --depth 1 --branch main https://github.com/huladabang/luci-theme-maofan.git src-maofan
 
           mkdir -p ZWRT/package/zthird
-
-          cp -a src-oxidns ZWRT/package/zthird/luci-app-oxidns
-          rm -rf ZWRT/package/zthird/luci-app-oxidns/.git \
-                 ZWRT/package/zthird/luci-app-oxidns/.github \
-                 ZWRT/package/zthird/luci-app-oxidns/scripts
 
           # maoFan monorepo：主题 + 面板四件套一起取
           #   luci-theme-maofan  主题外壳（CSS/JS/模板）
@@ -106,7 +100,6 @@ jobs:
           done
 
           {
-            echo "OXIDNS_SHA=$(git -C src-oxidns rev-parse --short=7 HEAD)"
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
           } >> "$GITHUB_ENV"
 
@@ -190,9 +183,7 @@ jobs:
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
 
-          # 本仓库追加：OxiDNS + 猫饭面板四件套 + 首页兜底
-          CONFIG_PACKAGE_luci-app-oxidns=y
-          CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y
+          # 本仓库追加：猫饭面板四件套 + 首页兜底
           CONFIG_PACKAGE_luci-theme-maofan=y
           # 猫饭面板：app 注册 admin/dashboard（zzz 前缀，晚于 luci-mod-dashboard 加载，胜出），
           # maofan-data 是它的硬依赖，maofan-stun 提供 C 版 NAT 探测
@@ -221,8 +212,6 @@ jobs:
               CONFIG_PACKAGE_dae \
               CONFIG_PACKAGE_mcfast \
               CONFIG_PACKAGE_luci-app-lumen \
-              CONFIG_PACKAGE_luci-app-oxidns \
-              CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn \
               CONFIG_PACKAGE_luci-theme-maofan \
               CONFIG_PACKAGE_luci-app-maofan \
               CONFIG_PACKAGE_maofan-data \
@@ -260,8 +249,6 @@ jobs:
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
-          CONFIG_PACKAGE_luci-app-oxidns=y
-          CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y
           CONFIG_PACKAGE_luci-theme-maofan=y
           CONFIG_PACKAGE_luci-app-maofan=y
           CONFIG_PACKAGE_maofan-data=y
@@ -312,7 +299,7 @@ jobs:
           for p in \
             luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd \
             luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen \
-            luci-app-oxidns luci-i18n-oxidns-zh-cn luci-theme-maofan luci-app-maofan \
+            luci-theme-maofan luci-app-maofan \
             maofan-data maofan-stun luci-mod-dashboard
           do
             if grep -qE "^${p} " "$man"; then
@@ -369,7 +356,7 @@ jobs:
 
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **${DEVICE_LABEL} full（上游 6 插件 + OxiDNS + MaoFan 主题）** 固件。
+          **${DEVICE_LABEL} full（上游 6 插件 + 猫饭主题与面板）** 固件。
 
           | 项目 | 内容 |
           |---|---|
@@ -388,7 +375,6 @@ jobs:
 
           ### 本仓库追加
 
-          - \`luci-app-oxidns\` + \`luci-i18n-oxidns-zh-cn\` — [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) \`${OXIDNS_SHA}\`
           - \`luci-theme-maofan\` — [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) \`${MAOFAN_SHA}\`
           - \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` — 同上仓库的猫饭面板（首页仪表盘 / ucode 后端 / NAT 探测）
           - \`luci-mod-dashboard\` — 上游 luci feed，首页节点兜底
@@ -445,7 +431,7 @@ jobs:
             echo ""
             echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA}\`"
             echo "- 设备: \`${DEVICE}\`"
-            echo "- 插件: \`luci-app-oxidns@${OXIDNS_SHA:-unknown}\` + 上游 6 插件"
+            echo "- 面板: \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` + 上游 6 插件"
             echo "- 主题: \`luci-theme-maofan@${MAOFAN_SHA:-unknown}\`"
             echo "- 结果: ${{ job.status }}"
             echo "- 产物数: ${IMAGE_COUNT:-0}"
