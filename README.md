@@ -10,8 +10,8 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 
 | 分支 | 工作流 | 内容 | Release tag |
 |---|---|---|---|
-| `main` | `build-f7005mv3-plus.yml` | 上游默认配置 + OxiDNS + MaoFan/7Dollar | `zwrt-F7005MV3-plus-<日期>-<sha>` |
-| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + OxiDNS + MaoFan/7Dollar | `zwrt-F7005MV3-full-<日期>-<sha>` |
+| `main` | `build-f7005mv3-plus.yml` | 上游默认配置 + OxiDNS + MaoFan | `zwrt-F7005MV3-plus-<日期>-<sha>` |
+| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + OxiDNS + MaoFan | `zwrt-F7005MV3-full-<日期>-<sha>` |
 
 两个工作流的 `push` 触发**按分支隔离**（plus 只听 `main`，full 只听 `full`），
 所以往哪个分支推代码，就只出哪个版本的镜像，互不覆盖。
@@ -46,10 +46,13 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 |---|---|---|
 | `luci-app-oxidns` (+ `luci-i18n-oxidns-zh-cn`) | [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) | OxiDNS 的 LuCI 管理界面（DNS 分流/去广告等），核心二进制可在 LuCI 内安装 |
 | `luci-theme-maofan` | [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) | 猫点饭主题（含登录页 / 移动端适配） |
-| `luci-theme-7dollar` | [itsmaiGe/luci-theme-7dollar](https://github.com/itsmaiGe/luci-theme-7dollar) | 7Dollar 主题（卡片式、五套配色、明暗模式） |
+| `luci-mod-dashboard` | 上游 luci feed | 注册首页 `admin/dashboard` 菜单节点 |
 
-> 两款主题都会装进镜像并注册到 LuCI，可在 **系统 → 语言和界面 → 主题** 里切换。
-> 首次启动时默认主题是 7Dollar（它自己的 uci-defaults 会把自己设为当前主题），MaoFan 只注册不抢占。
+> **为什么必须带 `luci-mod-dashboard`**：`luci-theme-maofan` 只是一个**主题外壳**（CSS / JS / 模板），
+> 它自身不注册 `/admin/dashboard` 这个菜单节点。缺了 `luci-mod-dashboard`，登录后会直接看到
+> `No page is registered at '/admin/dashboard'` 的 404。上游默认配置不带这个模块，所以这里显式选中。
+> MaoFan 仓库里的 `luci-app-maofan` 也能提供同名节点（指向它自己的 `maofan/overview` 视图），
+> 但那会连带引入 `maofan-data` / `maofan-stun` 三个包，本仓库只取主题，故改用官方模块兜底。
 
 ## 与上游的关系
 
@@ -87,17 +90,20 @@ plus 版打包后校验 4 个包、full 版校验 12 个包（含内核 BTF）�
 | [#3](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48548600519) | `main` | `fxfall/ZWRT@f85cb71` | ✅ 全绿，已发 Release | 50m |
 | [#1](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48560040812) | `full` | `fxfall/ZWRT@7e5ef9d` | ✅ 全绿，已发 Release | 1h41m |
 
-plus 版产物 `*squashfs-sysupgrade.bin` 约 15.4 MB，full 版约 27.2 MB（多 6 个插件 + BTF）。
-plus 版 manifest 实测包含：
+> 上表是**移除 7Dollar、加入 `luci-mod-dashboard` 之前**的历史记录。
+> 这次改动后需重新构建才会产出修正版镜像。
+
+plus 版产物 `*squashfs-sysupgrade.bin` 约 15–16 MB，full 版约 27 MB（多 6 个插件 + BTF）。
+plus 版 manifest 应包含（`luci-mod-dashboard` 用 feed 日期版本，形如 `25.***.***~<sha>`）：
 
 ```
 luci-app-oxidns - 0.1.0-r1
 luci-i18n-oxidns-zh-cn - 0
-luci-theme-maofan - 1.2.0-r1
-luci-theme-7dollar - 1.0.21-r1
+luci-theme-maofan - 1.3.0-r1
+luci-mod-dashboard - <日期型版本>
 ```
 
-full 版 manifest 实测包含（12 个目标包，另含 2 个自动带入的中文语言包）：
+full 版 manifest 应包含（12 个目标包，另含自动带入的中文语言包）：
 
 ```
 luci-app-zte-iptv - 2.0.0-r10      zte-iptv-omcproxy - 1.0.0-r2
@@ -105,7 +111,7 @@ zte-iptv-msd - 1.0.0-r3            luci-app-prism - 2.0.0-r12
 luci-app-flowproxy - 1.0.3-r15     dae - 2.1.1-r2
 mcfast - 1                         luci-app-lumen - 1.2.1-r4
 luci-app-oxidns - 0.1.0-r1         luci-i18n-oxidns-zh-cn - 0
-luci-theme-maofan - 1.2.0-r1       luci-theme-7dollar - 1.0.21-r1
+luci-theme-maofan - 1.3.0-r1       luci-mod-dashboard - <日期型版本>
 ```
 
 full 版构建日志同时确认内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae / mcfast 的 eBPF 依赖它）。

@@ -88,7 +88,6 @@ jobs:
           # 三方包按上游分支实时拉取；需要可复现就换成 --branch <tag> 或 ^<commit> 写法。
           git clone --depth 1 --branch main https://github.com/svenshi/luci-app-oxidns.git src-oxidns
           git clone --depth 1 --branch main https://github.com/huladabang/luci-theme-maofan.git src-maofan
-          git clone --depth 1 --branch main https://github.com/itsmaiGe/luci-theme-7dollar.git src-7dollar
 
           mkdir -p ZWRT/package/zthird
 
@@ -99,17 +98,9 @@ jobs:
 
           cp -a src-maofan/packages/luci-theme-maofan ZWRT/package/zthird/luci-theme-maofan
 
-          cp -a src-7dollar ZWRT/package/zthird/luci-theme-7dollar
-          rm -rf ZWRT/package/zthird/luci-theme-7dollar/.git \
-                 ZWRT/package/zthird/luci-theme-7dollar/.github \
-                 ZWRT/package/zthird/luci-theme-7dollar/dist \
-                 ZWRT/package/zthird/luci-theme-7dollar/docs \
-                 ZWRT/package/zthird/luci-theme-7dollar/scripts
-
           {
             echo "OXIDNS_SHA=$(git -C src-oxidns rev-parse --short=7 HEAD)"
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
-            echo "SEVENDOLLAR_SHA=$(git -C src-7dollar rev-parse --short=7 HEAD)"
           } >> "$GITHUB_ENV"
 
           echo "--- package/zthird"
@@ -159,7 +150,7 @@ jobs:
             zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-
             zwrt-dl-${{ env.DEVICE }}-
 
-      - name: Configure ${{ env.DEVICE_LABEL }} + full plugins + themes
+      - name: Configure ${{ env.DEVICE_LABEL }} + full plugins + theme + dashboard
         working-directory: ZWRT
         run: |
           # 上游树有约 170 条 Kconfig 递归依赖，解析顺序偶尔会丢掉 prompt 被隐藏的符号，
@@ -192,11 +183,12 @@ jobs:
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
 
-          # 本仓库追加：OxiDNS + 两款主题
+          # 本仓库追加：OxiDNS + MaoFan 主题 + 首页模块
           CONFIG_PACKAGE_luci-app-oxidns=y
           CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y
           CONFIG_PACKAGE_luci-theme-maofan=y
-          CONFIG_PACKAGE_luci-theme-7dollar=y
+          # 主题只提供外壳，首页节点（admin/dashboard）由这个模块注册；缺它则首页 404
+          CONFIG_PACKAGE_luci-mod-dashboard=y
           EOF
 
           check() {
@@ -218,7 +210,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-oxidns \
               CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn \
               CONFIG_PACKAGE_luci-theme-maofan \
-              CONFIG_PACKAGE_luci-theme-7dollar \
+              CONFIG_PACKAGE_luci-mod-dashboard \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
@@ -254,7 +246,7 @@ jobs:
           CONFIG_PACKAGE_luci-app-oxidns=y
           CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y
           CONFIG_PACKAGE_luci-theme-maofan=y
-          CONFIG_PACKAGE_luci-theme-7dollar=y
+          CONFIG_PACKAGE_luci-mod-dashboard=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           EOF
@@ -299,7 +291,7 @@ jobs:
           for p in \
             luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd \
             luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen \
-            luci-app-oxidns luci-i18n-oxidns-zh-cn luci-theme-maofan luci-theme-7dollar
+            luci-app-oxidns luci-i18n-oxidns-zh-cn luci-theme-maofan luci-mod-dashboard
           do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
@@ -355,7 +347,7 @@ jobs:
 
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **${DEVICE_LABEL} full（上游 6 插件 + OxiDNS + MaoFan / 7Dollar 主题）** 固件。
+          **${DEVICE_LABEL} full（上游 6 插件 + OxiDNS + MaoFan 主题）** 固件。
 
           | 项目 | 内容 |
           |---|---|
@@ -376,9 +368,9 @@ jobs:
 
           - \`luci-app-oxidns\` + \`luci-i18n-oxidns-zh-cn\` — [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) \`${OXIDNS_SHA}\`
           - \`luci-theme-maofan\` — [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) \`${MAOFAN_SHA}\`
-          - \`luci-theme-7dollar\` — [itsmaiGe/luci-theme-7dollar](https://github.com/itsmaiGe/luci-theme-7dollar) \`${SEVENDOLLAR_SHA}\`
+          - \`luci-mod-dashboard\` — 上游 luci feed，提供首页 \`admin/dashboard\` 节点（主题外壳不自带）
 
-          主题在 **系统 → 语言和界面 → 主题** 里切换（7Dollar 首次安装会把自己设为当前主题，MaoFan 只注册不切换）。
+          主题在 **系统 → 语言和界面 → 主题** 里切换。
 
           ### 产物
 
@@ -431,7 +423,7 @@ jobs:
             echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA}\`"
             echo "- 设备: \`${DEVICE}\`"
             echo "- 插件: \`luci-app-oxidns@${OXIDNS_SHA:-unknown}\` + 上游 6 插件"
-            echo "- 主题: \`luci-theme-maofan@${MAOFAN_SHA:-unknown}\` / \`luci-theme-7dollar@${SEVENDOLLAR_SHA:-unknown}\`"
+            echo "- 主题: \`luci-theme-maofan@${MAOFAN_SHA:-unknown}\`"
             echo "- 结果: ${{ job.status }}"
             echo "- 产物数: ${IMAGE_COUNT:-0}"
             echo "- Release: ${RELEASE_TAG:-（未发布）}"

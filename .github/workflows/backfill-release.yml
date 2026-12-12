@@ -48,7 +48,7 @@ jobs:
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
           固件来自 [run #${RUN_ID}](https://github.com/${REPO}/actions/runs/${RUN_ID})，
-          纯上游 \`fxfall/ZWRT\` 编译，未对源码做任何修改，内置 OxiDNS 插件与 MaoFan / 7Dollar 主题。
+          纯上游 \`fxfall/ZWRT\` 编译，未对源码做任何修改，内置 OxiDNS 插件与 MaoFan 主题。
 
           ### 产物
 
