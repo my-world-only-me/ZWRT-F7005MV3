@@ -1,10 +1,17 @@
 # zwrt-f7005mv3-plus
 
 GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **ZTE ZXHN F7005MV3** 固件，
-并在纯上游代码的基础上额外内置一个插件和两款主题。
+并在纯上游代码的基础上额外内置猫饭主题与配套面板。
 
 工作流骨架来自 [NARIO520/zwrt-f7005mv3](https://github.com/NARIO520/zwrt-f7005mv3)，
 插件与主题以**源码包**形式从各自上游仓库动态拉取，编译进固件（不是刷完机再 opkg install）。
+
+> **上游分支：`next`**（该仓库的默认分支，受保护）。
+> `next` 比 `master` 领先约 58 个提交，包含 ZFP v3.0 微码、3 层 flowtable/NPU 加速、
+> zte-core 拆分为 7 个 APK 包、去品牌化 GE 驱动、FTTR/Mesh 预留等。
+> 就 F7005MV3 而言 **DTS 与分区布局与 `master` 完全一致**
+> （16 MiB `kernel` @ `0x00700000` + 233 MiB `ubi` @ `0x01700000`），
+> 所以切换上游分支**不影响刷机布局与已刷入的机器**。
 
 ## 两个分支，两个版本
 
@@ -68,9 +75,12 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
   双重校验工作树，只用 `.config` 选机型。
 - 三方包在构建时从各自仓库 `git clone --depth 1` 拉取，落到 `ZWRT/package/zthird/` 这个**新建的未跟踪目录**，
   因此上面的“零改动”校验依然成立（校验只针对已跟踪文件）。
-- **唯一的上游适配**：`feeds.conf.default` 里 pin 的 `fxfall/luci@960e733f` 在远端已被 force-push 抹掉
-  （`feeds update` 会报 `upload-pack: not our ref`），工作流会把它动态改写成 `fxfall/luci` 当前 `master` HEAD。
-  这一步只改构建配置里的版本指向，不动任何源码；改写后还会回读校验，失败即中止。
+- **唯一的上游适配**：`feeds.conf.default` 里 `fxfall/luci` 是 pin 到某个 commit 的。
+  工作流先探测这个 pin 能不能取到（用 `git fetch --depth 1`，与 feeds 取包方式一致）：
+  取得到就**原样保留**，保证构建可复现；只有取不到时（历史上 `master` 的 `960e733f`
+  就被 force-push 抹掉过，`feeds update` 会报 `upload-pack: not our ref`）才回退到
+  `fxfall/luci` 的 `master`/`main` HEAD。这一步只改构建配置里的版本指向，不动任何源码；
+  改写后还会回读校验，失败即中止。
 
 ## 触发方式
 
@@ -128,7 +138,7 @@ full 版构建日志同时确认内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae
 
 ## 刷机红线
 
-TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/master/docs/README.md)。
+TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/next/docs/README.md)。
 本仓库只负责编译，**不保证**任何机型的刷机安全性。
 
 ## 注意

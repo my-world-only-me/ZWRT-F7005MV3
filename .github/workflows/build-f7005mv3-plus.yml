@@ -37,7 +37,7 @@ env:
   DEVICE_LABEL: F7005MV3
   VARIANT: plus
   UPSTREAM: fxfall/ZWRT
-  UPSTREAM_REF: master
+  UPSTREAM_REF: next
 
 jobs:
   build:
@@ -119,19 +119,44 @@ jobs:
           echo "✓ 上游已跟踪文件零改动（新增内容全部在未跟踪的 package/zthird/ 下）"
           git status --short --untracked-files=normal | head -20
 
-      - name: Fix broken luci feed pin
+      - name: Repair luci feed pin only if it is gone upstream
         working-directory: ZWRT
         run: |
-          # 上游 feeds.conf.default 里 pin 的 fxfall/luci@960e733f 已被远端
-          # force-push 抹掉（feeds update 报 upload-pack: not our ref），
-          # 这里把 pin 动态改写为 fxfall/luci 当前 master HEAD。
+          # 上游 pins fxfall/luci 到某个 commit。历史上 master 分支 pin 的
+          # 960e733f 曾被 force-push 抹掉（feeds update 报 upload-pack: not
+          # our ref），所以这里做一次探测：pin 还在就原样保留（可复现），
+          # 只有确实取不到时才回退到远端分支 HEAD。
           # 仅调整构建配置（feeds 版本指向），不动任何源码。
-          LUCI_SHA=$(git ls-remote https://github.com/fxfall/luci.git refs/heads/master | cut -f1)
-          test -n "$LUCI_SHA" || { echo "::error::无法解析 fxfall/luci master"; exit 1; }
-          sed -i -E "s|^src-git luci https://github\.com/fxfall/luci\.git.*$|src-git luci https://github.com/fxfall/luci.git^${LUCI_SHA}|" feeds.conf.default
-          grep "src-git luci" feeds.conf.default
-          grep -q "fxfall/luci.git^${LUCI_SHA}" feeds.conf.default \
-            || { echo "::error::luci feed pin 改写失败"; exit 1; }
+          line=$(grep -E '^src-git luci ' feeds.conf.default)
+          echo "current: $line"
+          url=$(printf '%s\n' "$line" | awk '{print $3}' | sed 's/\^.*//')
+          pin=$(printf '%s\n' "$line" | sed -n 's/.*\^\([0-9a-f]\{7,\}\).*/\1/p')
+
+          if [ -z "$pin" ]; then
+            echo "上游未 pin luci，跟随远端默认分支"
+          else
+            # ls-remote 只列分支/标签，列不出普通提交，所以用 fetch 探测 ——
+            # 这正是 feeds 实际取包的方式，能取到就说明 pin 有效。
+            # 注意 git 不接受缩写 SHA 作 fetch 目标，短 pin 无法探测，一律保留。
+            probe=$(mktemp -d)
+            if [ "${#pin}" -lt 40 ]; then
+              echo "✓ luci pin ${pin} 是缩写形式，无法探测，原样保留"
+            elif git -C "$probe" init -q 2>/dev/null && \
+                 git -C "$probe" fetch --depth 1 --no-tags "$url" "$pin" >/dev/null 2>&1; then
+              echo "✓ luci pin ${pin} 可取到，保持不变（可复现）"
+            else
+              echo "::warning::luci pin ${pin} 已无法取到（可能被 force-push 抹掉），回退到分支 HEAD"
+              head_sha=$(git ls-remote "$url" refs/heads/master refs/heads/main 2>/dev/null \
+                         | head -n1 | cut -f1)
+              test -n "$head_sha" || { rm -rf "$probe"; echo "::error::无法解析 ${url} 的分支 HEAD"; exit 1; }
+              sed -i -E "s|^src-git luci ${url}\^[0-9a-f]+$|src-git luci ${url}^${head_sha}|" feeds.conf.default
+              grep "src-git luci" feeds.conf.default
+              grep -q "${url}\^${head_sha}" feeds.conf.default \
+                || { rm -rf "$probe"; echo "::error::luci feed pin 改写失败"; exit 1; }
+              echo "已改写为 ${head_sha}"
+            fi
+            rm -rf "$probe"
+          fi
 
       - name: Update and install feeds
         working-directory: ZWRT
@@ -319,7 +344,7 @@ jobs:
 
           \`*sysupgrade.bin\` 用于网页升级，\`*initramfs.itb\` 用于 TTL/TFTP 内存引导救砖。
           刷机前请阅读上游 [docs/README.md](https://github.com/${UPSTREAM}/blob/${UPSTREAM_REF}/docs/README.md) 的分区红线。
-          > 注：上游 feeds 的 luci feed pin 在远端已失效，构建时已改写为 fxfall/luci 当前 master；仅调整构建配置，源码零改动。
+          > 注：构建时会探测上游 feeds 的 luci feed pin，仅当该 commit 已在远端消失时才回退到分支 HEAD；仅调整构建配置，源码零改动。
           EOF
           )
 
