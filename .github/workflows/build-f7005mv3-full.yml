@@ -241,6 +241,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-maofan \
               CONFIG_PACKAGE_maofan-data \
               CONFIG_PACKAGE_maofan-stun \
+              CONFIG_PACKAGE_ucode-mod-socket \
               CONFIG_PACKAGE_luci-mod-dashboard \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO_BTF

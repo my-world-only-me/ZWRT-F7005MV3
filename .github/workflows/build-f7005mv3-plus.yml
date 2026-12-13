@@ -211,6 +211,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-maofan \
               CONFIG_PACKAGE_maofan-data \
               CONFIG_PACKAGE_maofan-stun \
+              CONFIG_PACKAGE_ucode-mod-socket \
               CONFIG_PACKAGE_luci-mod-dashboard
             do
               if grep -qx "${sym}=y" .config; then
