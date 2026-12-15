@@ -118,6 +118,21 @@ jobs:
                  ZWRT/package/zthird/luci-app-wolmon/Makefile \
             || { echo "::error::luci-app-wolmon 的 luci.mk 路径改写失败"; exit 1; }
 
+          # 菜单中文名覆盖：LuCI 的 build_pagetree 按文件名排序加载 menu.d，
+          # 后加载的同名 key 覆盖先加载的，所以用 zzz- 前缀即可改名。
+          # 挂到 wolmon 包的 root/ 下，随该包装卸，不碰上游源码也不碰 feed。
+          # 目标：性能调节 / 灯效配置 / WoL / 光口 / IPTV / 智能流控
+          # 注意本 step 的 cwd 是仓库根（未设 working-directory），不是 ZWRT/。
+          MENU_SRC="$GITHUB_WORKSPACE/files/menu.d/zzz-luci-menu-titles.json"
+          MENU_DST="ZWRT/package/zthird/luci-app-wolmon/root/usr/share/luci/menu.d"
+          test -f "$MENU_SRC" || { echo "::error::找不到 $MENU_SRC"; exit 1; }
+          install -d "$MENU_DST"
+          cp -v "$MENU_SRC" "$MENU_DST/"
+          # 合法性校验：JSON 坏了会导致整个 LuCI 菜单加载失败
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); \
+                      print('menu override ok, %d nodes: %s' % (len(d), ', '.join(d)))" \
+                "$MENU_DST/zzz-luci-menu-titles.json"
+
           {
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
             echo "WOLMON_SHA=$(git -C src-wolmon rev-parse --short=7 HEAD)"
