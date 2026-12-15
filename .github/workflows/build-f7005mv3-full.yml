@@ -39,6 +39,14 @@ jobs:
     timeout-minutes: 355
 
     steps:
+      # 本工作流不用 actions/checkout 的默认行为来拿上游（上游是手动 clone 到 ZWRT/），
+      # 但 files/ 目录（菜单改名 JSON 等本仓库自带的覆盖文件）必须能从工作区读到。
+      # 所以这里把本仓库检出到 GITHUB_WORKSPACE，供后续步骤用 $GITHUB_WORKSPACE/files/ 引用。
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          path: .
+
       - name: Show runner resources
         run: |
           nproc
