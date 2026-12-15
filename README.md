@@ -34,11 +34,11 @@ full 版比 plus 版多出来的 6 个插件（都是上游树内置包，无 fe
 
 full 版另外内置：
 
-- **WireGuard VPN** — `kmod-wireguard`（内核模块）+ `wireguard-tools`（`wg` 用户态）+ `luci-proto-wireguard`（LuCI 配置页）+ `kmod-tun`
+- **WireGuard VPN** — `kmod-wireguard`（内核模块）+ `wireguard-tools`（`wg` 用户态）+ `luci-proto-wireguard`（LuCI 配置页）
 - **`luci-app-wolmon`** — 局域网唤醒监控（[my1639963/luci-app-wolmon](https://github.com/my1639963/luci-app-wolmon)），ARP 发现 + ping 实时设备状态
 
 full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN_HOST`，避免源码编译 LLVM）
-与内核 `CONFIG_DEBUG_INFO_BTF`；编译后会校验 manifest 里 17 个包全部进镜像、内核 BTF 已落地，缺一即失败。
+与内核 `CONFIG_DEBUG_INFO_BTF`；编译后会校验 manifest 里 16 个包全部进镜像、内核 BTF 已落地，缺一即失败。
 
 
 ## 机型信息
@@ -121,7 +121,7 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 - `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用）
 - `sha256sums`、`*manifest`、`profiles.json`
 
-plus 版打包后校验 6 个包、full 版校验 17 个包（含内核 BTF 与 WireGuard 内核符号）是否真的进了镜像，缺一个就判构建失败。
+plus 版打包后校验 6 个包、full 版校验 16 个包（含内核 BTF 与 WireGuard 内核符号）是否真的进了镜像，缺一个就判构建失败。
 
 ## 已验证
 
@@ -145,7 +145,7 @@ maofan-stun - 1.3.0-r1
 luci-mod-dashboard - <日期型版本>
 ```
 
-full 版 manifest 应包含（17 个目标包，另含自动带入的中文语言包）：
+full 版 manifest 应包含（16 个目标包，另含自动带入的中文语言包）：
 
 ```
 luci-app-zte-iptv - 2.0.0-r10      zte-iptv-omcproxy - 1.0.0-r2
@@ -158,6 +158,10 @@ luci-mod-dashboard - <日期型版本>
 kmod-wireguard - <内核版本>        wireguard-tools - 1.0.20260223-r1
 luci-proto-wireguard - <日期型版本>  luci-app-wolmon - <版本>
 ```
+
+> **不要加 `kmod-tun`**：本树内核把 `CONFIG_TUN` 编成了 `=y`（内置），没有独立的
+> `kmod-tun` 包，写进 `.config` 会被 Kconfig 静默丢弃，导致符号校验失败。
+> WireGuard 自身也不依赖 TUN 设备。
 
 full 版构建日志同时确认：
 - 内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae / mcfast 的 eBPF 依赖它）

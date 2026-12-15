@@ -240,13 +240,15 @@ jobs:
           # 兜底：若猫饭的 menu.d 加载失败，仍由官方模块注册首页节点
           CONFIG_PACKAGE_luci-mod-dashboard=y
 
-          # WireGuard：内核模块 + 用户态 wg + LuCI 配置界面，三者缺一不可
+          # WireGuard：内核模块 + 用户态 wg + LuCI 配置界面
           # kmod-wireguard 由内核 CONFIG_WIREGUARD 生成；wireguard-tools 的
-          # DEPENDS 里写死了 +kmod-wireguard，所以必须先选中内核符号。
+          # DEPENDS 里写死了 +kmod-wireguard，所以选中它会自动带上内核模块。
+          # 注意：不要选 kmod-tun —— 本树内核已内置 CONFIG_TUN（=y 而非 =m），
+          # 没有独立的 kmod-tun 包，写进来只会被 Kconfig 丢弃并导致校验失败。
+          # WireGuard 自身也不需要 TUN 设备。
           CONFIG_PACKAGE_kmod-wireguard=y
           CONFIG_PACKAGE_wireguard-tools=y
           CONFIG_PACKAGE_luci-proto-wireguard=y
-          CONFIG_PACKAGE_kmod-tun=y
 
           # 局域网唤醒（WoL）监控面板，来自 my1639963/luci-app-wolmon
           # 其 rpcd 后端用 ucode 写，探测设备状态复用上面的 ucode-mod-socket
@@ -278,7 +280,6 @@ jobs:
               CONFIG_PACKAGE_kmod-wireguard \
               CONFIG_PACKAGE_wireguard-tools \
               CONFIG_PACKAGE_luci-proto-wireguard \
-              CONFIG_PACKAGE_kmod-tun \
               CONFIG_PACKAGE_luci-app-wolmon \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO_BTF
@@ -321,7 +322,6 @@ jobs:
           CONFIG_PACKAGE_kmod-wireguard=y
           CONFIG_PACKAGE_wireguard-tools=y
           CONFIG_PACKAGE_luci-proto-wireguard=y
-          CONFIG_PACKAGE_kmod-tun=y
           CONFIG_PACKAGE_luci-app-wolmon=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
@@ -455,7 +455,7 @@ jobs:
           - \`luci-theme-maofan\` — [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) \`${MAOFAN_SHA}\`
           - \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` — 同上仓库的猫饭面板（首页仪表盘 / ucode 后端 / NAT 探测）
           - \`luci-mod-dashboard\` — 上游 luci feed，首页节点兜底
-          - \`kmod-wireguard\` + \`wireguard-tools\` + \`luci-proto-wireguard\` + \`kmod-tun\` — WireGuard VPN（内核模块 + \`wg\` 用户态 + LuCI 配置页）
+          - \`kmod-wireguard\` + \`wireguard-tools\` + \`luci-proto-wireguard\` — WireGuard VPN（内核模块 + \`wg\` 用户态 + LuCI 配置页）
           - \`luci-app-wolmon\` — [my1639963/luci-app-wolmon](https://github.com/my1639963/luci-app-wolmon) \`${WOLMON_SHA}\`，局域网唤醒监控（ARP 发现 + ping 实时状态）
 
           登录后首页即猫饭仪表盘；主题可在 **系统 → 语言和界面 → 主题** 里切换。
