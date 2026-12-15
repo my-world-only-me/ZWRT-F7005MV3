@@ -18,7 +18,7 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 | 分支 | 工作流 | 内容 | Release tag |
 |---|---|---|---|
 | `main` | `build-f7005mv3-plus.yml` | 上游默认配置 + 猫饭主题与面板 | `zwrt-F7005MV3-plus-<日期>-<sha>` |
-| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + 猫饭主题与面板 | `zwrt-F7005MV3-full-<日期>-<sha>` |
+| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + 猫饭主题与面板 + WireGuard + WoL 监控 | `zwrt-F7005MV3-full-<日期>-<sha>` |
 
 两个工作流的 `push` 触发**按分支隔离**（plus 只听 `main`，full 只听 `full`），
 所以往哪个分支推代码，就只出哪个版本的镜像，互不覆盖。
@@ -32,8 +32,13 @@ full 版比 plus 版多出来的 6 个插件（都是上游树内置包，无 fe
 - `mcfast` — 组播入口 eBPF 快转
 - `luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
 
+full 版另外内置：
+
+- **WireGuard VPN** — `kmod-wireguard`（内核模块）+ `wireguard-tools`（`wg` 用户态）+ `luci-proto-wireguard`（LuCI 配置页）+ `kmod-tun`
+- **`luci-app-wolmon`** — 局域网唤醒监控（[my1639963/luci-app-wolmon](https://github.com/my1639963/luci-app-wolmon)），ARP 发现 + ping 实时设备状态
+
 full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN_HOST`，避免源码编译 LLVM）
-与内核 `CONFIG_DEBUG_INFO_BTF`；编译后会校验 manifest 里 12 个包全部进镜像、内核 BTF 已落地，缺一即失败。
+与内核 `CONFIG_DEBUG_INFO_BTF`；编译后会校验 manifest 里 17 个包全部进镜像、内核 BTF 已落地，缺一即失败。
 
 
 ## 机型信息
@@ -56,6 +61,20 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 | `maofan-data` | 同上仓库 | ucode 后端 + `maofan-collector` 服务；**`luci-app-maofan` 的硬依赖** |
 | `maofan-stun` | 同上仓库 | C 实现的 RFC 5780 NAT 类型探测 |
 | `luci-mod-dashboard` | 上游 luci feed | 首页节点兜底 |
+| `kmod-wireguard` | 上游内核包 | WireGuard 内核模块，由 `CONFIG_WIREGUARD` 生成 |
+| `wireguard-tools` | 上游树 | `wg` 用户态工具 + netifd 协议脚本（**依赖 `kmod-wireguard`**） |
+| `luci-proto-wireguard` | 上游 luci feed | WireGuard 的 LuCI 接口配置页 |
+| `luci-app-wolmon` | [my1639963/luci-app-wolmon](https://github.com/my1639963/luci-app-wolmon) | WoL 监控面板（ARP 发现 + ping 实时状态） |
+
+> **WireGuard 三者缺一不可**：`kmod-wireguard` 提供内核模块，`wireguard-tools` 提供 `wg` 命令，
+> `luci-proto-wireguard` 提供 LuCI 配置页。`wireguard-tools` 的 `DEPENDS` 里写死了
+> `+kmod-wireguard`，所以选中它时内核符号会自动打开——**不需要手工写 `CONFIG_KERNEL_WIREGUARD=y`**。
+> 构建后会额外检查内核 `.config` 里的 `CONFIG_WIREGUARD`，未生效会打 warning。
+>
+> **`luci-app-wolmon` 需要改一处 Makefile**：上游仓库的包在 `src/luci-app-wolmon` 子目录（不是仓库根），
+> 且 Makefile 写的是 `include ../../luci.mk`——这个相对路径是按 luci feed 内的目录深度推的，
+> 挪到 `package/zthird/` 下会失效。工作流会把它改写为 `$(TOPDIR)/feeds/luci/luci.mk`（已确认该文件存在），
+> 并回读校验；改写失败直接中止构建，避免白跑一小时。
 
 > **四个 maofan 包必须同版本一起装。** `luci-app-maofan` 的 Makefile 写死了
 > `DEPENDS:=+luci-base +maofan-data`，首页所有 rpcd 方法（`snapshot` / `connections` /
@@ -81,6 +100,10 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
   就被 force-push 抹掉过，`feeds update` 会报 `upload-pack: not our ref`）才回退到
   `fxfall/luci` 的 `master`/`main` HEAD。这一步只改构建配置里的版本指向，不动任何源码；
   改写后还会回读校验，失败即中止。
+- **三方包内的一处路径修正**：`luci-app-wolmon` 的 Makefile 用 `include ../../luci.mk`，
+  这个相对路径假定包位于 luci feed 内。落到 `package/zthird/` 后工作流把它改写为
+  `$(TOPDIR)/feeds/luci/luci.mk`，改完回读校验，失败即中止。这属于**构建期路径适配**，
+  同样不涉及上游源码。
 
 ## 触发方式
 
@@ -98,7 +121,7 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 - `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用）
 - `sha256sums`、`*manifest`、`profiles.json`
 
-plus 版打包后校验 4 个包、full 版校验 12 个包（含内核 BTF）是否真的进了镜像，缺一个就判构建失败。
+plus 版打包后校验 6 个包、full 版校验 17 个包（含内核 BTF 与 WireGuard 内核符号）是否真的进了镜像，缺一个就判构建失败。
 
 ## 已验证
 
@@ -108,7 +131,7 @@ plus 版打包后校验 4 个包、full 版校验 12 个包（含内核 BTF）�
 | [#3](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48548600519) | `main` | `fxfall/ZWRT@f85cb71` | ✅ 全绿，已发 Release | 50m |
 | [#1](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48560040812) | `full` | `fxfall/ZWRT@7e5ef9d` | ✅ 全绿，已发 Release | 1h41m |
 
-> 上表是**移除 7Dollar / OxiDNS、集成猫饭面板之前**的历史记录。
+> 上表是**移除 7Dollar / OxiDNS、集成猫饭面板、加入 WireGuard 与 WoL 之前**的历史记录。
 > 这次改动后需重新构建才会产出修正版镜像。
 
 plus 版产物 `*squashfs-sysupgrade.bin` 约 15 MB，full 版约 27 MB（多 6 个插件 + BTF）。
@@ -122,7 +145,7 @@ maofan-stun - 1.3.0-r1
 luci-mod-dashboard - <日期型版本>
 ```
 
-full 版 manifest 应包含（13 个目标包，另含自动带入的中文语言包）：
+full 版 manifest 应包含（17 个目标包，另含自动带入的中文语言包）：
 
 ```
 luci-app-zte-iptv - 2.0.0-r10      zte-iptv-omcproxy - 1.0.0-r2
@@ -132,9 +155,13 @@ mcfast - 1                         luci-app-lumen - 1.2.1-r4
 luci-theme-maofan - 1.3.0-r1       luci-app-maofan - 1.3.0-r1
 maofan-data - 1.3.0-r1             maofan-stun - 1.3.0-r1
 luci-mod-dashboard - <日期型版本>
+kmod-wireguard - <内核版本>        wireguard-tools - 1.0.20260223-r1
+luci-proto-wireguard - <日期型版本>  luci-app-wolmon - <版本>
 ```
 
-full 版构建日志同时确认内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae / mcfast 的 eBPF 依赖它）。
+full 版构建日志同时确认：
+- 内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae / mcfast 的 eBPF 依赖它）
+- 内核 `CONFIG_WIREGUARD` 已启用（`kmod-wireguard` 的前提）
 
 ## 刷机红线
 

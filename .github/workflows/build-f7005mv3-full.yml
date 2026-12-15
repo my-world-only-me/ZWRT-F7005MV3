@@ -87,6 +87,7 @@ jobs:
         run: |
           # 三方包按上游分支实时拉取；需要可复现就换成 --branch <tag> 或 ^<commit> 写法。
           git clone --depth 1 --branch main https://github.com/huladabang/luci-theme-maofan.git src-maofan
+          git clone --depth 1 --branch main https://github.com/my1639963/luci-app-wolmon.git src-wolmon
 
           mkdir -p ZWRT/package/zthird
 
@@ -99,8 +100,27 @@ jobs:
             cp -a "src-maofan/packages/$p" "ZWRT/package/zthird/$p"
           done
 
+          # luci-app-wolmon：包在 src/luci-app-wolmon 子目录（不是仓库根）
+          cp -a src-wolmon/src/luci-app-wolmon ZWRT/package/zthird/luci-app-wolmon
+          rm -rf ZWRT/package/zthird/luci-app-wolmon/.git \
+                 ZWRT/package/zthird/luci-app-wolmon/.github
+
+          # 它的 Makefile 写的是 `include ../../luci.mk`（按 luci feed 内的目录深度推的），
+          # 挪到 package/zthird/ 后该相对路径不成立，会报 "luci.mk: No such file"。
+          # luci feed 的根目录确实有 luci.mk（已确认），故改写为 feed 根下的绝对路径。
+          # 注意本步在 feeds update 之前，这里只改文本；真正解析发生在编译阶段，
+          # 那时 feeds/luci 已由下一步 "Update and install feeds" 拉取就位。
+          sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' \
+                 ZWRT/package/zthird/luci-app-wolmon/Makefile
+          grep -n 'luci.mk' ZWRT/package/zthird/luci-app-wolmon/Makefile
+          # 兜底：改写必须真的生效，否则编译时才报错会浪费一小时
+          grep -q 'include \$(TOPDIR)/feeds/luci/luci.mk' \
+                 ZWRT/package/zthird/luci-app-wolmon/Makefile \
+            || { echo "::error::luci-app-wolmon 的 luci.mk 路径改写失败"; exit 1; }
+
           {
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
+            echo "WOLMON_SHA=$(git -C src-wolmon rev-parse --short=7 HEAD)"
           } >> "$GITHUB_ENV"
 
           echo "--- package/zthird"
@@ -219,6 +239,18 @@ jobs:
           CONFIG_PACKAGE_ucode-mod-socket=y
           # 兜底：若猫饭的 menu.d 加载失败，仍由官方模块注册首页节点
           CONFIG_PACKAGE_luci-mod-dashboard=y
+
+          # WireGuard：内核模块 + 用户态 wg + LuCI 配置界面，三者缺一不可
+          # kmod-wireguard 由内核 CONFIG_WIREGUARD 生成；wireguard-tools 的
+          # DEPENDS 里写死了 +kmod-wireguard，所以必须先选中内核符号。
+          CONFIG_PACKAGE_kmod-wireguard=y
+          CONFIG_PACKAGE_wireguard-tools=y
+          CONFIG_PACKAGE_luci-proto-wireguard=y
+          CONFIG_PACKAGE_kmod-tun=y
+
+          # 局域网唤醒（WoL）监控面板，来自 my1639963/luci-app-wolmon
+          # 其 rpcd 后端用 ucode 写，探测设备状态复用上面的 ucode-mod-socket
+          CONFIG_PACKAGE_luci-app-wolmon=y
           EOF
 
           check() {
@@ -243,6 +275,11 @@ jobs:
               CONFIG_PACKAGE_maofan-stun \
               CONFIG_PACKAGE_ucode-mod-socket \
               CONFIG_PACKAGE_luci-mod-dashboard \
+              CONFIG_PACKAGE_kmod-wireguard \
+              CONFIG_PACKAGE_wireguard-tools \
+              CONFIG_PACKAGE_luci-proto-wireguard \
+              CONFIG_PACKAGE_kmod-tun \
+              CONFIG_PACKAGE_luci-app-wolmon \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
@@ -281,6 +318,11 @@ jobs:
           CONFIG_PACKAGE_maofan-stun=y
           CONFIG_PACKAGE_ucode-mod-socket=y
           CONFIG_PACKAGE_luci-mod-dashboard=y
+          CONFIG_PACKAGE_kmod-wireguard=y
+          CONFIG_PACKAGE_wireguard-tools=y
+          CONFIG_PACKAGE_luci-proto-wireguard=y
+          CONFIG_PACKAGE_kmod-tun=y
+          CONFIG_PACKAGE_luci-app-wolmon=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           EOF
@@ -326,7 +368,9 @@ jobs:
             luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd \
             luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen \
             luci-theme-maofan luci-app-maofan \
-            maofan-data maofan-stun luci-mod-dashboard
+            maofan-data maofan-stun luci-mod-dashboard \
+            kmod-wireguard wireguard-tools luci-proto-wireguard \
+            luci-app-wolmon
           do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
@@ -335,6 +379,13 @@ jobs:
               exit 1
             fi
           done
+
+          # WireGuard 内核模块必须真的编进内核，否则 wg 无法建接口
+          if [ -n "$kcfg" ] && grep -qx 'CONFIG_WIREGUARD=y' "$kcfg"; then
+            echo "OK   内核启用 CONFIG_WIREGUARD（kmod-wireguard 可用）"
+          else
+            echo "::warning::内核 config 中未见 CONFIG_WIREGUARD=y，请检查 kmod-wireguard 是否落入镜像"
+          fi
 
       - name: Collect images
         working-directory: ZWRT
@@ -382,7 +433,7 @@ jobs:
 
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **${DEVICE_LABEL} full（上游 6 插件 + 猫饭主题与面板）** 固件。
+          **${DEVICE_LABEL} full（上游 6 插件 + 猫饭主题与面板 + WireGuard + WoL）** 固件。
 
           | 项目 | 内容 |
           |---|---|
@@ -404,8 +455,11 @@ jobs:
           - \`luci-theme-maofan\` — [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) \`${MAOFAN_SHA}\`
           - \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` — 同上仓库的猫饭面板（首页仪表盘 / ucode 后端 / NAT 探测）
           - \`luci-mod-dashboard\` — 上游 luci feed，首页节点兜底
+          - \`kmod-wireguard\` + \`wireguard-tools\` + \`luci-proto-wireguard\` + \`kmod-tun\` — WireGuard VPN（内核模块 + \`wg\` 用户态 + LuCI 配置页）
+          - \`luci-app-wolmon\` — [my1639963/luci-app-wolmon](https://github.com/my1639963/luci-app-wolmon) \`${WOLMON_SHA}\`，局域网唤醒监控（ARP 发现 + ping 实时状态）
 
           登录后首页即猫饭仪表盘；主题可在 **系统 → 语言和界面 → 主题** 里切换。
+          WireGuard 在 **网络 → 接口 → 添加新接口 → 协议选 WireGuard VPN**；WoL 在 **网络 → WoL 监控**。
 
           ### 产物
 
@@ -459,6 +513,8 @@ jobs:
             echo "- 设备: \`${DEVICE}\`"
             echo "- 面板: \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` + 上游 6 插件"
             echo "- 主题: \`luci-theme-maofan@${MAOFAN_SHA:-unknown}\`"
+            echo "- VPN: \`kmod-wireguard\` + \`wireguard-tools\` + \`luci-proto-wireguard\`"
+            echo "- WoL: \`luci-app-wolmon@${WOLMON_SHA:-unknown}\`"
             echo "- 结果: ${{ job.status }}"
             echo "- 产物数: ${IMAGE_COUNT:-0}"
             echo "- Release: ${RELEASE_TAG:-（未发布）}"
