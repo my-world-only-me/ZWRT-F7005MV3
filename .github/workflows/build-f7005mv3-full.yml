@@ -458,6 +458,58 @@ jobs:
           # 若哪天上游把这个包移走，编译会报 "unknown package"，
           # 届时检查 feeds 里是否还有 net/etherwake。
           CONFIG_PACKAGE_etherwake=y
+
+          # ------------------------------------------------------------------
+          # 4G/5G 模块（USB 上网卡）支持 —— 目标：EC20 插本机 USB 口做 WAN 冗余
+          #
+          # 硬件前提（已在本机实测确认）：
+          #   SoC ZX279133 的 DT 里有 usb@15008000(USB2) 与 usb3@15010000(USB3)，
+          #   status=okay，xHCI 已绑定，注册出 usb1..usb4 四条总线。
+          #   但 DT 的 port@1 里**没有 vbus-supply**，且当前固件缺全部 USB 功能驱动
+          #   （只有 usbcore/usb-storage/usb-common/usb-otg-fsm）。
+          #
+          # 包名均已逐个核对上游源码，不存在猜测：
+          #   usb.mk (package/kernel/linux/modules/usb.mk) → kmod-usb-* 系列
+          #   ZWRT 主树 package/network/utils/{uqmi,comgt,umbim}
+          #   packages feed utils/usbutils
+          #   luci 仓库 protocols/{luci-proto-qmi,luci-proto-3g}
+          # ------------------------------------------------------------------
+
+          # USB 主机控制器
+          CONFIG_PACKAGE_kmod-usb-core=y
+          CONFIG_PACKAGE_kmod-usb-xhci-hcd=y
+          CONFIG_PACKAGE_kmod-usb2=y
+          CONFIG_PACKAGE_kmod-usb3=y
+
+          # USB 串口：EC20 的 AT/诊断口（ttyUSB0..3）
+          # option 驱动是 4G 模块识别的关键，缺它 /dev/ttyUSB* 根本不会出现
+          CONFIG_PACKAGE_kmod-usb-serial=y
+          CONFIG_PACKAGE_kmod-usb-serial-option=y
+          CONFIG_PACKAGE_kmod-usb-serial-wwan=y
+
+          # USB 网卡：数据通道
+          # qmi-wwan 出 /dev/cdc-wdm0（首选）
+          # cdc-ether 出 usb0（ECM 模式备用）
+          # rndis 出 usb0（兼容性最差，但部分模块只支持这个）
+          CONFIG_PACKAGE_kmod-usb-net=y
+          CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y
+          CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
+          CONFIG_PACKAGE_kmod-usb-net-rndis=y
+
+          # U 盘支持（顺便验证 USB 通路是否真的能工作）
+          CONFIG_PACKAGE_kmod-usb-storage=y
+
+          # 拨号与管理
+          CONFIG_PACKAGE_uqmi=y
+          CONFIG_PACKAGE_comgt=y
+          CONFIG_PACKAGE_umbim=y
+
+          # LuCI 界面
+          CONFIG_PACKAGE_luci-proto-qmi=y
+          CONFIG_PACKAGE_luci-proto-3g=y
+
+          # 排查工具：lsusb
+          CONFIG_PACKAGE_usbutils=y
           EOF
 
           check() {
@@ -487,6 +539,24 @@ jobs:
               CONFIG_PACKAGE_luci-proto-wireguard \
               CONFIG_PACKAGE_luci-app-wolmon \
               CONFIG_PACKAGE_etherwake \
+              CONFIG_PACKAGE_kmod-usb-core \
+              CONFIG_PACKAGE_kmod-usb-xhci-hcd \
+              CONFIG_PACKAGE_kmod-usb2 \
+              CONFIG_PACKAGE_kmod-usb3 \
+              CONFIG_PACKAGE_kmod-usb-serial \
+              CONFIG_PACKAGE_kmod-usb-serial-option \
+              CONFIG_PACKAGE_kmod-usb-serial-wwan \
+              CONFIG_PACKAGE_kmod-usb-net \
+              CONFIG_PACKAGE_kmod-usb-net-qmi-wwan \
+              CONFIG_PACKAGE_kmod-usb-net-cdc-ether \
+              CONFIG_PACKAGE_kmod-usb-net-rndis \
+              CONFIG_PACKAGE_kmod-usb-storage \
+              CONFIG_PACKAGE_uqmi \
+              CONFIG_PACKAGE_comgt \
+              CONFIG_PACKAGE_umbim \
+              CONFIG_PACKAGE_luci-proto-qmi \
+              CONFIG_PACKAGE_luci-proto-3g \
+              CONFIG_PACKAGE_usbutils \
               CONFIG_CCACHE \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO \
@@ -542,6 +612,24 @@ jobs:
           CONFIG_PACKAGE_luci-proto-wireguard=y
           CONFIG_PACKAGE_luci-app-wolmon=y
           CONFIG_PACKAGE_etherwake=y
+          CONFIG_PACKAGE_kmod-usb-core=y
+          CONFIG_PACKAGE_kmod-usb-xhci-hcd=y
+          CONFIG_PACKAGE_kmod-usb2=y
+          CONFIG_PACKAGE_kmod-usb3=y
+          CONFIG_PACKAGE_kmod-usb-serial=y
+          CONFIG_PACKAGE_kmod-usb-serial-option=y
+          CONFIG_PACKAGE_kmod-usb-serial-wwan=y
+          CONFIG_PACKAGE_kmod-usb-net=y
+          CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y
+          CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
+          CONFIG_PACKAGE_kmod-usb-net-rndis=y
+          CONFIG_PACKAGE_kmod-usb-storage=y
+          CONFIG_PACKAGE_uqmi=y
+          CONFIG_PACKAGE_comgt=y
+          CONFIG_PACKAGE_umbim=y
+          CONFIG_PACKAGE_luci-proto-qmi=y
+          CONFIG_PACKAGE_luci-proto-3g=y
+          CONFIG_PACKAGE_usbutils=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
