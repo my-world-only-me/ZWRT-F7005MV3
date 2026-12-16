@@ -72,29 +72,107 @@ jobs:
           sudo apt-get clean
           df -h /
 
+      - name: Drop third-party apt sources
+        run: |
+          # ubuntu-24.04 runner 预装了若干第三方源（packages.microsoft.com、
+          # apt.llvm.org、dl.google.com 等）。这些源对我们完全无用，但只要其中
+          # 任意一个返回错误（实测 packages.microsoft.com 对 noble 返回 403），
+          # 整个 `apt-get update` 就会失败、连带 apt-get install 中止。
+          #
+          # 关键：**不能无差别删除** sources.list.d 下的所有文件 ——
+          # ubuntu 24.04 的官方源就是 deb822 格式的
+          # /etc/apt/sources.list.d/ubuntu.sources，删了就没有源可用了。
+          # 因此按白名单只删已知第三方源。
+          echo "--- 移除前 ---"
+          ls -1 /etc/apt/sources.list.d/ 2>/dev/null || echo "(空)"
+
+          for f in \
+            packages-microsoft-prod.sources \
+            packages-microsoft-prod.list \
+            microsoft-prod.list \
+            microsoft-prod.sources \
+            azure-cli.list \
+            azure-cli.sources \
+            google-chrome.list \
+            google-chrome.sources \
+            google-cloud-sdk.list \
+            google-cloud-sdk.sources \
+            llvm-toolchain-noble.list \
+            llvm-toolchain-noble-*.list \
+            devel.list \
+            mongodb-org-*.list \
+            nodesource.list \
+            nodesource.sources \
+            docker.list \
+            docker.sources \
+            influxdata.list \
+            ondrej-ubuntu-php-noble.list
+          do
+            p="/etc/apt/sources.list.d/$f"
+            if [ -e "$p" ]; then
+              echo "  remove $f"
+              sudo rm -f "$p" || true
+            fi
+          done
+          # llvm-toolchain-* 通配（版本号不固定）
+          sudo sh -c 'rm -f /etc/apt/sources.list.d/llvm-toolchain-*.list' 2>/dev/null || true
+          sudo sh -c 'rm -f /etc/apt/sources.list.d/*.list.save' 2>/dev/null || true
+
+          echo "--- 移除后（应保留 ubuntu 官方源）---"
+          ls -1 /etc/apt/sources.list.d/ 2>/dev/null || echo "(空)"
+          echo "--- 确认官方源仍存在 ---"
+          if ls /etc/apt/sources.list.d/ubuntu.sources >/dev/null 2>&1; then
+            echo "OK   ubuntu.sources 保留（deb822 官方源）"
+            grep -E '^(URIs|Suites):' /etc/apt/sources.list.d/ubuntu.sources | head -4 || true
+          elif grep -qE '^deb ' /etc/apt/sources.list 2>/dev/null; then
+            echo "OK   /etc/apt/sources.list 里有官方源"
+          else
+            echo "::error::找不到 ubuntu 官方源，apt 将无法工作"
+            exit 1
+          fi
+
       - name: Install build dependencies
         run: |
-          sudo apt-get update
+          # 只更新 ubuntu 官方源；第三方源已在上一步按白名单移除。
+          # 仍加容错：即使某个源临时 5xx，也让后续 install 继续（install 本身也会
+          # 在需要时重新拉索引）。真正的失败判定放在 install 那一步。
+          sudo apt-get update || echo "::warning::apt-get update 有源失败，继续尝试安装"
           # 依赖清单对齐上游 fxfall/ZWRT issue #269（ubuntu-24.04 实测可用）。
-          # 相比最初版本补齐了 cmake/ninja/squashfs-tools/pyelftools 等，
-          # 避免个别包（如第三方插件依赖 cmake）在编译中途才报缺工具。
           # 注意：python3-distutils 在 24.04 已移除，改由 python3-setuptools 提供。
-          sudo apt-get install -y \
-            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-            bzip2 ccache clang cmake cpio curl device-tree-compiler dwarves file flex gawk \
-            gettext gcc-multilib g++-multilib git gperf haveged help2man intltool \
-            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
-            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
-            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
-            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
-            python3-setuptools qemu-utils re2c rsync scons squashfs-tools subversion swig \
-            texinfo time uglifyjs upx-ucl unzip vim-common wget xmlto xsltproc xxd \
-            zlib1g-dev zstd
+          #
+          # 分两批安装，避免个别非核心包在新版镜像里改名/移除就整体失败：
+          #   核心包 —— 缺任何一个都无法编译，失败即中止
+          #   可选包 —— 装不上只告警（ack/antlr3/upx-ucl 等上游清单里的老包，新版可能已迁移）
+          CORE_PKGS="build-essential bison flex gawk gettext git libncurses-dev \
+            libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl \
+            ca-certificates subversion libelf-dev swig time patch autoconf automake \
+            autopoint bzip2 libtool pkg-config libzstd-dev cpio device-tree-compiler \
+            lzma xz-utils ccache clang llvm lld dwarves cmake ninja-build \
+            squashfs-tools python3-pyelftools gcc-multilib g++-multilib libc6-dev-i386 \
+            zstd upx-ucl vim-common xmlto xsltproc xxd"
+
+          OPT_PKGS="ack antlr3 asciidoc binutils gperf haveged help2man intltool \
+            lib32gcc-s1 libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libpython3-dev libreadline-dev libyaml-dev p7zip p7zip-full pkgconf \
+            python3-pip python3-ply python3-docutils qemu-utils re2c scons \
+            texinfo uglifyjs"
+
+          echo "=== 安装核心依赖 ==="
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $CORE_PKGS \
+            || { echo "::error::核心依赖安装失败"; exit 1; }
+
+          echo "=== 安装可选依赖（失败不中止）==="
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $OPT_PKGS \
+            || echo "::warning::部分可选依赖未能安装，通常不影响编译"
+
           echo "--- 关键工具自检 ---"
+          for t in ccache cmake ninja mksquashfs gcc make python3; do
+            printf '%-12s ' "$t"
+            command -v "$t" >/dev/null 2>&1 && (command -v "$t") || echo "MISSING"
+          done
           ccache --version | head -1
-          cmake --version | head -1
-          ninja --version
-          mksquashfs -version 2>&1 | head -1
           df -h /
 
       - name: Check host LLVM / BTF toolchain
