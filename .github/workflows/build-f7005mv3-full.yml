@@ -466,6 +466,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-wolmon \
               CONFIG_CCACHE \
               CONFIG_BPF_TOOLCHAIN_HOST \
+              CONFIG_KERNEL_DEBUG_INFO \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
               if grep -qx "${sym}=y" .config; then
@@ -508,6 +509,7 @@ jobs:
           CONFIG_PACKAGE_luci-proto-wireguard=y
           CONFIG_PACKAGE_luci-app-wolmon=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
+          CONFIG_KERNEL_DEBUG_INFO=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           EOF
             make defconfig 2>&1 | tee -a defconfig.log
@@ -545,12 +547,56 @@ jobs:
       - name: Verify kernel BTF and image packages
         working-directory: ZWRT
         run: |
-          kcfg=$(find build_dir -maxdepth 4 -name ".config" -path "*linux*" | head -1)
-          echo "kernel config: $kcfg"
-          if [ -n "$kcfg" ] && grep -qx 'CONFIG_DEBUG_INFO_BTF=y' "$kcfg"; then
+          # 先列出所有候选，再挑出真正的**目标内核** config。
+          # 不能简单 find -maxdepth 4 | head -1：build_dir 下还有
+          #   toolchain-aarch64_..._musl/linux-7.3.9/.config   ← 工具链 headers，不是目标内核
+          # 它的路径比目标内核浅，会被优先匹配到，导致误判「BTF 未生效」。
+          echo "=== 所有 linux .config 候选 ==="
+          find build_dir -name '.config' -path '*linux*' 2>/dev/null | sort || true
+
+          # 目标内核 config 位于 build_dir/target-*/linux-<target>/linux-<ver>/.config
+          kcfg=$(find build_dir -name '.config' -path '*linux*' 2>/dev/null \
+                 | grep -E '/build_dir/target[^/]*/linux-[^/]+/linux-[0-9]' \
+                 | head -1)
+          # 兜底：若上面的精确路径没匹配到，退化为排除 toolchain 的最深路径
+          if [ -z "$kcfg" ]; then
+            kcfg=$(find build_dir -name '.config' -path '*linux*' 2>/dev/null \
+                   | grep -v '/toolchain-' \
+                   | awk '{print length, $0}' | sort -rn | cut -d' ' -f2- | head -1)
+          fi
+          echo "kernel config: ${kcfg:-（未找到）}"
+
+          if [ -z "$kcfg" ]; then
+            echo "::error::没找到目标内核的 .config，无法校验 BTF"
+            exit 1
+          fi
+
+          echo "--- BTF 相关符号 ---"
+          grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_DWARF|BPF_EVENTS)' "$kcfg" || true
+
+          if grep -qx 'CONFIG_DEBUG_INFO_BTF=y' "$kcfg"; then
             echo "OK   内核已启用 BTF（dae 可用）"
+            # 顺手确认 vmlinux 真的带 .BTF 段（配置对但没生成的情况也存在）
+            vml=$(find build_dir -maxdepth 6 -name 'vmlinux' -newer "$kcfg" 2>/dev/null | head -1)
+            if [ -z "$vml" ]; then
+              vml=$(find build_dir -maxdepth 6 -path '*linux*/vmlinux' 2>/dev/null | head -1)
+            fi
+            if [ -n "$vml" ] && command -v readelf >/dev/null 2>&1; then
+              if readelf -S "$vml" 2>/dev/null | grep -q '\.BTF'; then
+                echo "OK   $vml 含 .BTF 段"
+              else
+                echo "::warning::$vml 未见 .BTF 段，BTF 可能未真正生成"
+              fi
+            fi
           else
-            echo "::error::内核 BTF 未生效，dae 的 eBPF 功能不可用"
+            echo "::error::内核 BTF 未生效（$kcfg），dae 的 eBPF 功能不可用"
+            echo "--- 诊断：DEBUG_INFO 链路 ---"
+            echo "BTF 依赖 CONFIG_DEBUG_INFO；上游 generic config 默认是 not set，"
+            echo "若 .config 的 CONFIG_KERNEL_DEBUG_INFO=y 被 defconfig 丢掉，BTF 就生不出来。"
+            grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_NONE)' "$kcfg" || true
+            echo "--- 上游 default 对照 ---"
+            echo "  target/linux/generic/config-7.3 里是: # CONFIG_DEBUG_INFO is not set"
+            echo "  我们通过 CONFIG_KERNEL_DEBUG_INFO=y 覆盖它，该符号已加入 for sym 校验。"
             exit 1
           fi
 
