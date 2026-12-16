@@ -149,17 +149,23 @@ jobs:
             autopoint bzip2 libtool pkg-config libzstd-dev cpio device-tree-compiler \
             lzma xz-utils ccache clang llvm lld dwarves cmake ninja-build \
             squashfs-tools python3-pyelftools gcc-multilib g++-multilib libc6-dev-i386 \
-            zstd upx-ucl vim-common xmlto xsltproc xxd"
+            zstd upx-ucl vim-common xmlto xsltproc"
 
+          # xxd 放可选：它由 vim-common 提供，而 vim-common 的某个具体版本
+          # （实测 xxd_9.1.0016-1ubuntu7.22）曾被 Ubuntu 从 security 池下架，
+          # 导致 apt 索引指向的 .deb 404。OpenWrt 编译并不需要 xxd，
+          # 没必要因为一个可选工具让整轮构建中止。
           OPT_PKGS="ack antlr3 asciidoc binutils gperf haveged help2man intltool \
             lib32gcc-s1 libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
             libpython3-dev libreadline-dev libyaml-dev p7zip p7zip-full pkgconf \
             python3-pip python3-ply python3-docutils qemu-utils re2c scons \
-            texinfo uglifyjs"
+            texinfo uglifyjs xxd"
 
           echo "=== 安装核心依赖 ==="
           # shellcheck disable=SC2086
-          sudo apt-get install -y --no-install-recommends $CORE_PKGS \
+          # --fix-missing：个别 .deb 被上游下架时仍把其余包装完，
+          # 再配合下面的重试逻辑处理真正缺的关键项。
+          sudo apt-get install -y --no-install-recommends --fix-missing $CORE_PKGS \
             || { echo "::error::核心依赖安装失败"; exit 1; }
 
           echo "=== 安装可选依赖（失败不中止）==="
