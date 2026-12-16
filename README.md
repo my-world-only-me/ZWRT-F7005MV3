@@ -266,4 +266,80 @@ TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/f
 刷入含这些修复的固件后同日恢复 O5 正常运行。为防将来 pin 到旧提交又编出卡 O3 的固件，
 工作流加了 `Verify PON critical patches present` 步骤，检查
 `738-net-zx279133-gpon-dual-bob-and-omci-crc.patch` 里是否存在
-`sn_alloc_en` / `serdes_live` / `burst_en` / `txp-gpios` 这几个关键标记，缺一即中止构建。
+`sn_alloc_en` / `tx_enabled` / `aux_gpon_tx_synced` / `serdes_live` / `0x940cc`
+这几个关键标记，缺一即中止构建。
+
+> 注意不要用 `burst_en` 作关键字 —— 该词在补丁里并不存在，会误判成缺失。
+
+## ⚠️ 已知陷阱：切换 `pon.main.mode` 后卡 O3（软件无法恢复）
+
+**不要反复切换 `pon.main.mode`。** 这是本机实测踩到的坑。
+
+### 症状
+
+```
+PON Mode    : xgpon -> O3 (Serial_Number)   ← 卡在 O3，deact 疯涨（实测到 359 次）
+service_ready : 0   flows : 0
+mib_count   : 108（仅固件内置静态表，完整应为 233）
+tcont_reg[5943c..59458] : 全部 00000000     ← 硬件层无 T-CONT
+MIB 里 gem_ctps / gem_iwtps / mappers / bridge_ports / evtocd 全为空
+dmesg 中 PLOAM Assign_Alloc-ID 出现 0 次     ← 正常时应出现 3 次（alloc=1075）
+```
+
+### 易误判的假象
+
+此时下列指标**看起来都正常**，会把人引向错误方向：
+
+| 误判方向 | 实际 |
+|---|---|
+| 光功率不足 | TX 1.7~2.0 dBm、Bias 13~15 mA，**属正常**（issue #116 证实 MV3 正常值 1.5~2.5 dBm） |
+| 校准错误 | `calib_status=applied`，GN28L97 + `bob_GN28L96_gpon.bin`（解密头标 `ZTE_XGPON1ASY`，是 XG-PON 校准） |
+| `latched_tx=0` 是根因 | **不是**。上游作者澄清：该字段对应 `omci_active_tx_path`，是 OMCI 建立后的**结果标志**，非原因 |
+| 增强安全协商失败 | `enh_sec.status=0` 在**正常工作状态下也是 0**，不是判据 |
+| OLT 拒绝设备指纹 | 伪装 SN / MAC / 型号（`TEWA-800G-C`）/ 软版本（`V4.1.0`）后**仍失败** |
+| LOID 认证失败 | OMCI 抓包 `CTC_LOIDAuth` 响应正确；补 `loid_password='00'` 也无效 |
+
+### 关键差异指标（故障 vs 正常）
+
+| 指标 | 故障时 | 正常时 |
+|---|---|---|
+| `Assign_Alloc-ID`（dmesg） | **0 次** | **3 次（alloc=1075）** |
+| `mib_count` | 108 | **233** |
+| `rx_stat`（init 日志） | **`0x1000706`** | **`0x304`** |
+| `pll_stat`（init 日志） | `0xc67e`/`0xc77e`/`0xc57e`（不稳定） | **`0xc97d`** |
+| `tcont_reg[5943c]` | `00000000` | **`00004033`** |
+| `latched_tx` | 0 | 1（伴随现象） |
+
+`rx_stat` 与 `pll_stat` 的差异说明：切到 `gpon` 再切回 `xgpon` 后，
+**SerDes 没有干净地恢复 XG-PON 配置**，残留状态导致 OLT 不下发 `Assign_Alloc-ID`。
+
+### 恢复方式：只有重刷或冷启动
+
+以下命令**全部实测无效**，不要再浪费时间：
+
+```
+zte-ponctl init xgpon          ✗
+zte-ponctl reinit xgpon        ✗
+zte-ponctl reregister          ✗
+zte-ponctl apply --reinit      ✗
+zte-ponctl apply --reinit --require-sn  ✗
+zte-ponctl calibrate           ✗
+zte-ponctl recalibrate         ✗
+/etc/init.d/zte-pond restart   ✗
+改 operator_id / omci_tx_mode / omci_ik_mode / enh_sec_psk / loid_password  ✗
+```
+
+**唯一有效**：重新刷写固件，或彻底断电冷启动。
+
+恢复后 `mib_count` 从 108 涨到 233，`Assign_Alloc-ID` 出现，`service_ready=1`，业务流出现。
+
+### 实操建议
+
+- `pon.main.mode` 确认线路类型后**只设一次**，不要来回试
+- 若已卡 O3 且上述软件命令无效，直接重刷
+- 判断是否同类故障，先看 `Bias` 与 `TX 功率`：
+  - `Bias=0` / `TX<0` → 激光器不亮（属 issue #278 那类）
+  - `Bias>10 mA` / `TX>1 dBm` → 激光器正常，问题在 OMCI / OLT 层
+
+> 完整案例归档（含两次诊断包、28 个排查脚本、逐项排除依据）见
+> [`docs/pon-case/PON-CASE-ARCHIVE.md`](docs/pon-case/PON-CASE-ARCHIVE.md)。
