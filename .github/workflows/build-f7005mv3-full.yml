@@ -452,6 +452,12 @@ jobs:
           # 局域网唤醒（WoL）监控面板，来自 my1639963/luci-app-wolmon
           # 其 rpcd 后端用 ucode 写，探测设备状态复用上面的 ucode-mod-socket
           CONFIG_PACKAGE_luci-app-wolmon=y
+
+          # 命令行 WOL 工具，来自 packages feed 的 net/etherwake
+          # luci-app-wolmon 只负责监控与界面，实际发包用 etherwake。
+          # 若哪天上游把这个包移走，编译会报 "unknown package"，
+          # 届时检查 feeds 里是否还有 net/etherwake。
+          CONFIG_PACKAGE_etherwake=y
           EOF
 
           check() {
@@ -480,6 +486,7 @@ jobs:
               CONFIG_PACKAGE_wireguard-tools \
               CONFIG_PACKAGE_luci-proto-wireguard \
               CONFIG_PACKAGE_luci-app-wolmon \
+              CONFIG_PACKAGE_etherwake \
               CONFIG_CCACHE \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO \
@@ -534,6 +541,7 @@ jobs:
           CONFIG_PACKAGE_wireguard-tools=y
           CONFIG_PACKAGE_luci-proto-wireguard=y
           CONFIG_PACKAGE_luci-app-wolmon=y
+          CONFIG_PACKAGE_etherwake=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
