@@ -199,7 +199,14 @@ jobs:
           test -f "$P" || { echo "::error::缺少 PON 主补丁 $P"; exit 1; }
 
           FAIL=0
-          for pat in sn_alloc_en serdes_live burst_en txp-gpios; do
+          # 这些标记都实际出现在 562de7e/05062f7 改动后的补丁里（已逐个核对计数）：
+          #   sn_alloc_en        SN 分配使能，O3 上行能否发出包的关键
+          #   tx_enabled         发送使能
+          #   0x940cc            BWmap 里 SN grant 广播槽（05062f7 曝光的诊断寄存器）
+          #   aux_gpon_tx_synced 双 BOSA 辅助通道 TX 同步
+          #   serdes_live        cold-boot 时保护 serdes_isolate 的标志
+          # 注意不要写 burst_en —— 该词在补丁里根本不存在，会误判成缺失。
+          for pat in sn_alloc_en tx_enabled aux_gpon_tx_synced serdes_live 0x940cc; do
             if grep -q "$pat" "$P"; then
               echo "OK   PON 补丁含 $pat"
             else
