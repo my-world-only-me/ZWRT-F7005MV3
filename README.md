@@ -6,6 +6,61 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 工作流骨架来自 [NARIO520/zwrt-f7005mv3](https://github.com/NARIO520/zwrt-f7005mv3)，
 插件与主题以**源码包**形式从各自上游仓库动态拉取，编译进固件（不是刷完机再 opkg install）。
 
+---
+
+> ## ⚠️ 使用风险：本项目「不定时更新」且「活跃跟随上游」
+>
+> **这是一个自用构建仓库，不是稳定发行版。** 开始使用前请务必阅读以下内容。
+>
+> ### 1. 构建时机不定
+>
+> 本仓库只在作者本人需要时更新和构建，**没有固定发版节奏**，也不承诺任何维护周期。
+> 你看到的 Release 可能是几周前的，也可能是当天刚出的。
+>
+> ### 2. 上游是活跃开发分支，随时可能引入回归
+>
+> 工作流跟踪 `fxfall/ZWRT` 的 **`next` 分支**（该仓库默认分支，且**仍在活跃开发**）。
+> `next` 每天都在合入大量提交——NPU、PON、无线、eBPF 微码等底层改动频繁。
+>
+> **这不是理论风险，本项目实际踩过坑：**
+>
+> 2026-12-13 构建的那版固件（`r0-d3e7302`）在真机上表现为
+> **PON 卡在 O3 无法注册、`PLOAM tx=0`、OMCI 零交互、反复 Deactivate**——
+> 光猫完全无法上网。上游随后用三个提交（`562de7e` / `05062f7` / `55416e4`）
+> 才修好 O3 laser TX blackout 与 CPU PLL/SerDes 竞态。
+> 也就是说：**上游一次改动，就可能让固件在真机上直接失去拨号能力。**
+>
+> 类似性质的底层变更还会继续发生。你今天能用的镜像，不代表明天新构建的也能用。
+>
+> ### 3. 刷机本身有变砖风险
+>
+> 本仓库**只负责编译**，不对任何机型的刷机安全性作保证。
+> 分区布局、U-Boot、光模块校准等一旦写错，可能导致设备无法启动。
+> 刷机前请自行确认分区表、备份原厂固件，并自担风险。
+>
+> ### 4. 建议：自行 Fork 并构建你自己的固件
+>
+> 强烈建议**不要直接依赖本仓库的 Release 刷机**，而是：
+>
+> 1. **Fork 本仓库**到你自己账号下
+> 2. 按需修改 `.config`（增删插件）、菜单名、上游分支等
+> 3. 用你自己的 Actions 构建，产物进你自己的 Releases
+>
+> 这样做的好处：
+>
+> - **版本可控**——你能把 `UPSTREAM_REF` 固定到某个验证过的 commit，而不是被动跟随 `next`
+> - **改动可追溯**——出问题时你知道自己改了什么
+> - **责任明确**——你对自己设备的固件负责
+> - **不受本项目更新节奏影响**——作者停更也不影响你
+>
+> 若要锁定可复现的上游版本，把工作流里
+> `UPSTREAM_REF: next` 改成 `UPSTREAM_REF: <commit-sha>`，
+> 或把 `git clone --branch "$UPSTREAM_REF"` 改为 `--branch <tag>` 即可。
+>
+> **总之：本仓库适合作为「怎么搭一套自动构建」的参考起点，不适合当作长期依赖的固件来源。**
+
+---
+
 > **上游分支：`next`**（该仓库的默认分支，受保护）。
 > `next` 比 `master` 领先约 58 个提交，包含 ZFP v3.0 微码、3 层 flowtable/NPU 加速、
 > zte-core 拆分为 7 个 APK 包、去品牌化 GE 驱动、FTTR/Mesh 预留等。
@@ -13,17 +68,18 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 > （16 MiB `kernel` @ `0x00700000` + 233 MiB `ubi` @ `0x01700000`），
 > 所以切换上游分支**不影响刷机布局与已刷入的机器**。
 
-## 两个分支，两个版本
+## 分支与版本
 
-| 分支 | 工作流 | 内容 | Release tag |
-|---|---|---|---|
-| `main` | `build-f7005mv3-plus.yml` | 上游默认配置 + 猫饭主题与面板 | `zwrt-F7005MV3-plus-<日期>-<sha>` |
-| `full` | `build-f7005mv3-full.yml` | 上游 **full** 的 6 个插件 + 猫饭主题与面板 + WireGuard + WoL 监控 | `zwrt-F7005MV3-full-<日期>-<sha>` |
+只有一个分支 `full`、一个工作流 `build-f7005mv3-full.yml`，产出：
 
-两个工作流的 `push` 触发**按分支隔离**（plus 只听 `main`，full 只听 `full`），
-所以往哪个分支推代码，就只出哪个版本的镜像，互不覆盖。
+| 分支 | 内容 | Release tag |
+|---|---|---|
+| `full` | 上游 6 个插件 + 猫饭主题与面板 + WireGuard + WoL 监控 | `zwrt-F7005MV3-full-<日期>-<sha>` |
 
-full 版比 plus 版多出来的 6 个插件（都是上游树内置包，无 feed、无源码改动）：
+> 原来的 `main` 分支（不带上游 6 插件的 plus 精简版）已移除，
+> 因为实际使用中只用 full 版，维护两套反而不利于保持一致性。
+
+内置的 6 个上游插件（都是上游树内置包，无 feed、无源码改动）：
 
 - `luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / fw4 组播代理 / MSD Hub）
 - `luci-app-prism` — 轻量透明代理 + NPU TUN 直通
@@ -32,12 +88,12 @@ full 版比 plus 版多出来的 6 个插件（都是上游树内置包，无 fe
 - `mcfast` — 组播入口 eBPF 快转
 - `luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
 
-full 版另外内置：
+另外内置：
 
 - **WireGuard VPN** — `kmod-wireguard`（内核模块）+ `wireguard-tools`（`wg` 用户态）+ `luci-proto-wireguard`（LuCI 配置页）
 - **`luci-app-wolmon`** — 局域网唤醒监控（[my1639963/luci-app-wolmon](https://github.com/my1639963/luci-app-wolmon)），ARP 发现 + ping 实时设备状态
 
-full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN_HOST`，避免源码编译 LLVM）
+为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN_HOST`，避免源码编译 LLVM）
 与内核 `CONFIG_DEBUG_INFO_BTF`；编译后会校验 manifest 里 16 个包全部进镜像、内核 BTF 已落地，缺一即失败。
 
 
@@ -107,9 +163,8 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 
 ## 触发方式
 
-- 在 `main` 分支：**Actions → Build ZWRT F7005MV3 plus → Run workflow**
-- 在 `full` 分支：**Actions → Build ZWRT F7005MV3 full → Run workflow**
-- 编译成功后自动发布到 **Releases**，tag 见上面的分支表；同名 tag 重复构建会覆盖资产。
+- **Actions → Build ZWRT F7005MV3 full → Run workflow**（在 `full` 分支）
+- 编译成功后自动发布到 **Releases**，tag 见上表；同名 tag 重复构建会覆盖资产。
 - `tag` 输入可选：留空自动生成，填了就用你的 tag。
 - 修改 `.md` 或工作流文件本身不会触发构建（`paths-ignore`）。
 
@@ -121,31 +176,13 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链（`CONFIG_BPF_TOOLCHAIN
 - `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用）
 - `sha256sums`、`*manifest`、`profiles.json`
 
-plus 版打包后校验 6 个包、full 版校验 16 个包（含内核 BTF 与 WireGuard 内核符号）是否真的进了镜像，缺一个就判构建失败。
+打包后校验 16 个包（含内核 BTF 与 WireGuard 内核符号）是否真的进了镜像，缺一个就判构建失败。
 
-## 已验证
+## 产物与 manifest 预期
 
-| run | 分支 | 上游 | 结果 | 耗时 |
-|---|---|---|---|---|
-| [#1](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48527962181) | `main` | `fxfall/ZWRT@45e64f2` | ✅ 全绿，已发 Release | 1h28m |
-| [#3](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48548600519) | `main` | `fxfall/ZWRT@f85cb71` | ✅ 全绿，已发 Release | 50m |
-| [#1](https://github.com/my-world-only-me/zwrt-f7005mv3-plus/actions/runs/48560040812) | `full` | `fxfall/ZWRT@7e5ef9d` | ✅ 全绿，已发 Release | 1h41m |
+`*squashfs-sysupgrade.bin` 约 27 MB（含 6 个上游插件 + BTF + WireGuard + 猫饭套件）。
 
-> 上表是**移除 7Dollar / OxiDNS、集成猫饭面板、加入 WireGuard 与 WoL 之前**的历史记录。
-> 这次改动后需重新构建才会产出修正版镜像。
-
-plus 版产物 `*squashfs-sysupgrade.bin` 约 15 MB，full 版约 27 MB（多 6 个插件 + BTF）。
-plus 版 manifest 应包含（`luci-mod-dashboard` 用 feed 日期版本，形如 `25.***.***~<sha>`）：
-
-```
-luci-theme-maofan - 1.3.0-r1
-luci-app-maofan - 1.3.0-r1
-maofan-data - 1.3.0-r1
-maofan-stun - 1.3.0-r1
-luci-mod-dashboard - <日期型版本>
-```
-
-full 版 manifest 应包含（16 个目标包，另含自动带入的中文语言包）：
+manifest 应包含（16 个目标包，另含自动带入的中文语言包）：
 
 ```
 luci-app-zte-iptv - 2.0.0-r10      zte-iptv-omcproxy - 1.0.0-r2
@@ -163,9 +200,19 @@ luci-proto-wireguard - <日期型版本>  luci-app-wolmon - <版本>
 > `kmod-tun` 包，写进 `.config` 会被 Kconfig 静默丢弃，导致符号校验失败。
 > WireGuard 自身也不依赖 TUN 设备。
 
-full 版构建日志同时确认：
+构建日志同时确认：
 - 内核 `CONFIG_DEBUG_INFO_BTF=y` 已落地（dae / mcfast 的 eBPF 依赖它）
 - 内核 `CONFIG_WIREGUARD` 已启用（`kmod-wireguard` 的前提）
+
+## 实测记录
+
+| 版本 | 上游 | 结果 |
+|---|---|---|
+| `r0-d3e7302` | `fxfall/ZWRT@d3e7302` | ❌ **PON 卡 O3，无法注册**（上游 PON 回归，已在后续提交修复） |
+| `r0-55416e4` | `fxfall/ZWRT@55416e4` | ✅ PON 正常进 O5，PPPoE 拨号成功，双栈在线 |
+
+> 这两条记录正是本 README 顶部风险提示的实证：
+> **同一套配置，只因上游 `next` 前进几十个提交，就从「无法上网」变成「完全正常」。**
 
 ## 刷机红线
 

@@ -61,7 +61,22 @@ def for_sym_list(lines):
 
 
 fail = 0
-for fname in ('build-f7005mv3-plus.yml', 'build-f7005mv3-full.yml'):
+
+# 自动发现所有带 .config heredoc 的工作流，避免硬编码文件名
+# （main/plus 分支已移除，硬编码会让脚本直接崩）
+targets = []
+for fname in sorted(os.listdir(BASE)):
+    if not fname.endswith('.yml'):
+        continue
+    txt = open(os.path.join(BASE, fname), encoding='utf-8').read()
+    if 'cat > .config <<EOF' in txt:
+        targets.append(fname)
+
+if not targets:
+    print('!! 未找到任何含 .config heredoc 的工作流')
+    sys.exit(1)
+
+for fname in targets:
     path = os.path.join(BASE, fname)
     lines = open(path, encoding='utf-8').read().splitlines()
     print('== %s' % fname)
