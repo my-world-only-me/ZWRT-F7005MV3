@@ -398,20 +398,21 @@ jobs:
           # 上游 target/linux/generic/config-7.3 里是 `# CONFIG_DEBUG_INFO is not set`，
           # zte target 没有独立 config（完全继承 generic），所以必须在这里覆盖打开。
           #
-          # 内核 lib/Kconfig.debug 里 DEBUG_INFO_BTF 的硬依赖（已核对 v6.12）：
-          #   depends on !DEBUG_INFO_SPLIT && !DEBUG_INFO_REDUCED
-          #   depends on BPF_SYSCALL
-          #   depends on PAHOLE_VERSION >= 116
-          #   depends on DEBUG_INFO_DWARF4 || PAHOLE_VERSION >= 121
-          # 任何一条不满足，BTF 都会被 Kconfig 静默丢弃。逐条落实：
+          # 以 OpenWrt 自己的 Kconfig 为准（config/Config-kernel.in）：
+          #   config KERNEL_DEBUG_INFO_BTF
+          #       depends on KERNEL_DEBUG_INFO && !KERNEL_DEBUG_INFO_REDUCED
+          #       select DWARVES
+          # 只需这三件事，**不要**写 KERNEL_DEBUG_INFO_DWARF4 / KERNEL_BPF_SYSCALL ——
+          # OpenWrt 没有声明这两个符号，写了会被 Kconfig 丢弃并导致符号校验失败
+          # （内核层面的 BPF_SYSCALL、DWARF 版本选择由内核自己的 Kconfig 处理）。
+          #
+          # 特别注意 REDUCED 的默认值：
+          #   config KERNEL_DEBUG_INFO_REDUCED
+          #       default y if !(TARGET_armsr || ... || TARGET_x86_64) || !BUILDBOT
+          # zte_zx279133 不在该白名单里，所以它默认是 y，会直接破坏 BTF 依赖，
+          # 必须显式关掉。
           CONFIG_KERNEL_DEBUG_INFO=y
           # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
-          # CONFIG_KERNEL_DEBUG_INFO_SPLIT is not set
-          # 固定 DWARF4：避免依赖 runner 上 pahole 的版本（>=121 才支持 DWARF5）
-          # CONFIG_KERNEL_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT is not set
-          CONFIG_KERNEL_DEBUG_INFO_DWARF4=y
-          # BPF_SYSCALL 是 BTF 的前置依赖
-          CONFIG_KERNEL_BPF_SYSCALL=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
           CONFIG_KERNEL_BPF_EVENTS=y
@@ -482,8 +483,6 @@ jobs:
               CONFIG_CCACHE \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO \
-              CONFIG_KERNEL_DEBUG_INFO_DWARF4 \
-              CONFIG_KERNEL_BPF_SYSCALL \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
               if grep -qx "${sym}=y" .config; then
@@ -493,15 +492,16 @@ jobs:
                 FAIL=1
               fi
             done
-            # 这几项必须是 not set，否则 BTF 会被 Kconfig 丢弃
-            for sym in CONFIG_KERNEL_DEBUG_INFO_REDUCED CONFIG_KERNEL_DEBUG_INFO_SPLIT; do
-              if grep -qx "${sym}=y" .config; then
-                echo "BAD  ${sym} 被打开，BTF 将无法生成"
-                FAIL=1
-              else
-                echo "OK   ${sym} 未启用"
-              fi
-            done
+            # KERNEL_DEBUG_INFO_BTF 依赖 !KERNEL_DEBUG_INFO_REDUCED；
+            # zte_zx279133 不在上游 BUILDBOT 白名单里，REDUCED 默认是 y，必须确认已关闭。
+            # 注意不要检查 KERNEL_DEBUG_INFO_SPLIT / KERNEL_BPF_SYSCALL /
+            # KERNEL_DEBUG_INFO_DWARF4 —— OpenWrt 的 Config-kernel.in 没声明这些符号。
+            if grep -qx 'CONFIG_KERNEL_DEBUG_INFO_REDUCED=y' .config; then
+              echo "BAD  CONFIG_KERNEL_DEBUG_INFO_REDUCED 被打开，BTF 将无法生成"
+              FAIL=1
+            else
+              echo "OK   CONFIG_KERNEL_DEBUG_INFO_REDUCED 未启用"
+            fi
             if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
               echo "BAD  回退到源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y），会多花一小时"
               FAIL=1
@@ -536,8 +536,6 @@ jobs:
           CONFIG_PACKAGE_luci-app-wolmon=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
-          CONFIG_KERNEL_DEBUG_INFO_DWARF4=y
-          CONFIG_KERNEL_BPF_SYSCALL=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           EOF
             make defconfig 2>&1 | tee -a defconfig.log
@@ -632,33 +630,44 @@ jobs:
             echo "--- 诊断 1：目标内核 config 里的 DEBUG_INFO 链路 ---"
             grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_SPLIT|DEBUG_INFO_DWARF|DEBUG_INFO_NONE|BPF_SYSCALL|DEBUG_INFO_COMPRESSED)' "$kcfg" || true
 
-            echo "--- 诊断 2：逐条核对 BTF 的 Kconfig 硬依赖 ---"
-            # lib/Kconfig.debug 里 DEBUG_INFO_BTF 的 depends（v6.12）：
-            #   !DEBUG_INFO_SPLIT && !DEBUG_INFO_REDUCED
-            #   BPF_SYSCALL
-            #   PAHOLE_VERSION >= 116
-            #   DEBUG_INFO_DWARF4 || PAHOLE_VERSION >= 121
+            echo "--- 诊断 2：逐条核对 BTF 的依赖 ---"
+            # 分两层看：
+            #   OpenWrt 层 (config/Config-kernel.in)：
+            #     depends on KERNEL_DEBUG_INFO && !KERNEL_DEBUG_INFO_REDUCED
+            #   内核层 (lib/Kconfig.debug)：
+            #     !DEBUG_INFO_SPLIT && !DEBUG_INFO_REDUCED
+            #     BPF_SYSCALL / PAHOLE_VERSION>=116 / DWARF4 或 pahole>=121
             chk_ok()  { grep -qx "$1=y" "$kcfg" && echo "  OK   $1=y" || { echo "  FAIL $1 不是 y"; return 1; }; }
             chk_off() { grep -qx "$1=y" "$kcfg" && { echo "  FAIL $1=y（必须关闭，会阻止 BTF）"; return 1; } || echo "  OK   $1 已关闭"; }
 
             DFAIL=0
             chk_ok  CONFIG_DEBUG_INFO          || DFAIL=1
-            chk_ok  CONFIG_BPF_SYSCALL         || DFAIL=1
             chk_off CONFIG_DEBUG_INFO_REDUCED  || DFAIL=1
             chk_off CONFIG_DEBUG_INFO_SPLIT    || DFAIL=1
+            # BPF_SYSCALL 是内核侧依赖；若为 n 则 BTF 必然被丢弃
+            if grep -qx 'CONFIG_BPF_SYSCALL=y' "$kcfg"; then
+              echo "  OK   CONFIG_BPF_SYSCALL=y"
+            else
+              echo "  FAIL CONFIG_BPF_SYSCALL 不是 y（内核侧 BTF 依赖）"
+              DFAIL=1
+            fi
+            # DWARF 版本：DWARF4 直接可用；TOOLCHAIN_DEFAULT 需要 pahole>=121
             if grep -qx 'CONFIG_DEBUG_INFO_DWARF4=y' "$kcfg"; then
               echo "  OK   CONFIG_DEBUG_INFO_DWARF4=y"
             elif grep -qx 'CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y' "$kcfg"; then
-              echo "  WARN 用的是 TOOLCHAIN_DEFAULT，若 runner 上 pahole < 121 则 BTF 无法生成"
+              echo "  WARN 用的是 TOOLCHAIN_DEFAULT：若 pahole < 121 则 BTF 无法生成"
+            else
+              echo "  WARN 未见 DWARF4 / TOOLCHAIN_DEFAULT，请查看上面的完整 DEBUG_INFO 列表"
             fi
 
-            echo "--- 诊断 3：宿主 pahole 版本（需 >= 116，DWARF5 需 >= 121）---"
-            pahole --version 2>/dev/null || echo "  pahole 未安装"
+            echo "--- 诊断 3：宿主 pahole 版本（需 >= 116，TOOLCHAIN_DEFAULT 需 >= 121）---"
+            pahole --version 2>/dev/null || echo "  pahole 未安装（KERNEL_DEBUG_INFO_BTF 会 select DWARVES 自动带上）"
 
             echo "--- 诊断 4：上游默认对照 ---"
             echo "  target/linux/generic/config-7.3: # CONFIG_DEBUG_INFO is not set"
             echo "  zte target 无独立 config，完全继承 generic；靠 .config 的 CONFIG_KERNEL_* 覆盖。"
-            [ "$DFAIL" -eq 0 ] && echo "  （以上依赖均满足，但 BTF 仍未生效，需检查 pahole 或内核构建日志）"
+            echo "  OpenWrt 侧 KERNEL_DEBUG_INFO_BTF 只依赖 KERNEL_DEBUG_INFO 与 !KERNEL_DEBUG_INFO_REDUCED。"
+            [ "$DFAIL" -eq 0 ] && echo "  （以上依赖均满足，但 BTF 仍未生效，需检查 pahole 版本或内核构建日志）"
             exit 1
           fi
 
