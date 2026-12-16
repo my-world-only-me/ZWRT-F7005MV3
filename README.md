@@ -1,4 +1,4 @@
-# zwrt-f7005mv3-plus
+# ZWRT-F7005MV3
 
 GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **ZTE ZXHN F7005MV3** 固件，
 并在纯上游代码的基础上额外内置猫饭主题与配套面板。
