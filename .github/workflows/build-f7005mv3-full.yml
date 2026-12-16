@@ -394,9 +394,24 @@ jobs:
           # CONFIG_DEVEL=y 同时存在，否则 make defconfig 会把它静默清掉。
           CONFIG_CCACHE=y
 
-          # dae 的 eBPF 程序需要内核 BTF；DEBUG_INFO_REDUCED 必须关掉，否则 BTF 生不出来
+          # dae 的 eBPF 程序需要内核 BTF。
+          # 上游 target/linux/generic/config-7.3 里是 `# CONFIG_DEBUG_INFO is not set`，
+          # zte target 没有独立 config（完全继承 generic），所以必须在这里覆盖打开。
+          #
+          # 内核 lib/Kconfig.debug 里 DEBUG_INFO_BTF 的硬依赖（已核对 v6.12）：
+          #   depends on !DEBUG_INFO_SPLIT && !DEBUG_INFO_REDUCED
+          #   depends on BPF_SYSCALL
+          #   depends on PAHOLE_VERSION >= 116
+          #   depends on DEBUG_INFO_DWARF4 || PAHOLE_VERSION >= 121
+          # 任何一条不满足，BTF 都会被 Kconfig 静默丢弃。逐条落实：
           CONFIG_KERNEL_DEBUG_INFO=y
           # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
+          # CONFIG_KERNEL_DEBUG_INFO_SPLIT is not set
+          # 固定 DWARF4：避免依赖 runner 上 pahole 的版本（>=121 才支持 DWARF5）
+          # CONFIG_KERNEL_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT is not set
+          CONFIG_KERNEL_DEBUG_INFO_DWARF4=y
+          # BPF_SYSCALL 是 BTF 的前置依赖
+          CONFIG_KERNEL_BPF_SYSCALL=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
           CONFIG_KERNEL_BPF_EVENTS=y
@@ -467,6 +482,8 @@ jobs:
               CONFIG_CCACHE \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO \
+              CONFIG_KERNEL_DEBUG_INFO_DWARF4 \
+              CONFIG_KERNEL_BPF_SYSCALL \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
               if grep -qx "${sym}=y" .config; then
@@ -474,6 +491,15 @@ jobs:
               else
                 echo "MISS ${sym}"
                 FAIL=1
+              fi
+            done
+            # 这几项必须是 not set，否则 BTF 会被 Kconfig 丢弃
+            for sym in CONFIG_KERNEL_DEBUG_INFO_REDUCED CONFIG_KERNEL_DEBUG_INFO_SPLIT; do
+              if grep -qx "${sym}=y" .config; then
+                echo "BAD  ${sym} 被打开，BTF 将无法生成"
+                FAIL=1
+              else
+                echo "OK   ${sym} 未启用"
               fi
             done
             if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
@@ -510,6 +536,8 @@ jobs:
           CONFIG_PACKAGE_luci-app-wolmon=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
+          CONFIG_KERNEL_DEBUG_INFO_DWARF4=y
+          CONFIG_KERNEL_BPF_SYSCALL=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           EOF
             make defconfig 2>&1 | tee -a defconfig.log
@@ -547,27 +575,38 @@ jobs:
       - name: Verify kernel BTF and image packages
         working-directory: ZWRT
         run: |
-          # 先列出所有候选，再挑出真正的**目标内核** config。
-          # 不能简单 find -maxdepth 4 | head -1：build_dir 下还有
-          #   toolchain-aarch64_..._musl/linux-7.3.9/.config   ← 工具链 headers，不是目标内核
-          # 它的路径比目标内核浅，会被优先匹配到，导致误判「BTF 未生效」。
-          echo "=== 所有 linux .config 候选 ==="
-          find build_dir -name '.config' -path '*linux*' 2>/dev/null | sort || true
+          # 定位**目标内核**的 .config。build_dir 下有多个形如 linux-*/.config 的干扰项：
+          #   toolchain-aarch64_..._musl/linux-7.3.9/.config              工具链 headers
+          #   target-<arch>_musl/linux-zte_zx279133/bpf-headers/linux-6.12.118/.config
+          #                                                              BPF headers（内核 6.12！）
+          #   target-<arch>_musl/linux-zte_zx279133/linux-7.3.9/.config    <- 这个才是目标内核
+          # 之前用 grep '/build_dir/...' 匹配，但 find 输出是相对路径 build_dir/...，
+          # 前导斜杠导致永不命中，兜底逻辑又取「最深路径」，结果选到了 bpf-headers。
+          echo "=== 所有 linux .config 候选（含层级）==="
+          find build_dir -name '.config' -path '*linux*' 2>/dev/null | while read -r f; do
+            printf '  depth=%-2s %s\n' "$(printf '%s' "$f" | tr -cd '/' | wc -c)" "$f"
+          done | sort -t= -k2 -n || true
 
-          # 目标内核 config 位于 build_dir/target-*/linux-<target>/linux-<ver>/.config
-          kcfg=$(find build_dir -name '.config' -path '*linux*' 2>/dev/null \
-                 | grep -E '/build_dir/target[^/]*/linux-[^/]+/linux-[0-9]' \
+          # 目标内核固定在第 3 层（相对 build_dir）：
+          #   depth=2  toolchain-*/linux-<ver>/.config                    工具链 headers
+          #   depth=3  target-*/linux-<board>_<sub>/linux-<ver>/.config   <- 目标内核
+          #   depth=4  target-*/linux-<board>_<sub>/bpf-headers/...       BPF headers
+          # 用层级精确锁定，再排除干扰项兜底。
+          kcfg=$(find build_dir -maxdepth 3 -mindepth 3 -name '.config' -path '*linux*' 2>/dev/null \
+                 | grep -vE '/(toolchain-|bpf-headers)' \
                  | head -1)
-          # 兜底：若上面的精确路径没匹配到，退化为排除 toolchain 的最深路径
           if [ -z "$kcfg" ]; then
+            # 兜底：层级因上游改动而变时，退化为「排除干扰项后最深的一条」
             kcfg=$(find build_dir -name '.config' -path '*linux*' 2>/dev/null \
-                   | grep -v '/toolchain-' \
+                   | grep -vE '/(toolchain-|bpf-headers)' \
                    | awk '{print length, $0}' | sort -rn | cut -d' ' -f2- | head -1)
+            [ -n "$kcfg" ] && echo "（层级兜底命中）"
           fi
           echo "kernel config: ${kcfg:-（未找到）}"
 
           if [ -z "$kcfg" ]; then
             echo "::error::没找到目标内核的 .config，无法校验 BTF"
+            echo "请检查上面的候选清单，若目标内核路径层级与预期不同，需调整 -maxdepth/-mindepth。"
             exit 1
           fi
 
@@ -590,13 +629,36 @@ jobs:
             fi
           else
             echo "::error::内核 BTF 未生效（$kcfg），dae 的 eBPF 功能不可用"
-            echo "--- 诊断：DEBUG_INFO 链路 ---"
-            echo "BTF 依赖 CONFIG_DEBUG_INFO；上游 generic config 默认是 not set，"
-            echo "若 .config 的 CONFIG_KERNEL_DEBUG_INFO=y 被 defconfig 丢掉，BTF 就生不出来。"
-            grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_NONE)' "$kcfg" || true
-            echo "--- 上游 default 对照 ---"
-            echo "  target/linux/generic/config-7.3 里是: # CONFIG_DEBUG_INFO is not set"
-            echo "  我们通过 CONFIG_KERNEL_DEBUG_INFO=y 覆盖它，该符号已加入 for sym 校验。"
+            echo "--- 诊断 1：目标内核 config 里的 DEBUG_INFO 链路 ---"
+            grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_SPLIT|DEBUG_INFO_DWARF|DEBUG_INFO_NONE|BPF_SYSCALL|DEBUG_INFO_COMPRESSED)' "$kcfg" || true
+
+            echo "--- 诊断 2：逐条核对 BTF 的 Kconfig 硬依赖 ---"
+            # lib/Kconfig.debug 里 DEBUG_INFO_BTF 的 depends（v6.12）：
+            #   !DEBUG_INFO_SPLIT && !DEBUG_INFO_REDUCED
+            #   BPF_SYSCALL
+            #   PAHOLE_VERSION >= 116
+            #   DEBUG_INFO_DWARF4 || PAHOLE_VERSION >= 121
+            chk_ok()  { grep -qx "$1=y" "$kcfg" && echo "  OK   $1=y" || { echo "  FAIL $1 不是 y"; return 1; }; }
+            chk_off() { grep -qx "$1=y" "$kcfg" && { echo "  FAIL $1=y（必须关闭，会阻止 BTF）"; return 1; } || echo "  OK   $1 已关闭"; }
+
+            DFAIL=0
+            chk_ok  CONFIG_DEBUG_INFO          || DFAIL=1
+            chk_ok  CONFIG_BPF_SYSCALL         || DFAIL=1
+            chk_off CONFIG_DEBUG_INFO_REDUCED  || DFAIL=1
+            chk_off CONFIG_DEBUG_INFO_SPLIT    || DFAIL=1
+            if grep -qx 'CONFIG_DEBUG_INFO_DWARF4=y' "$kcfg"; then
+              echo "  OK   CONFIG_DEBUG_INFO_DWARF4=y"
+            elif grep -qx 'CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y' "$kcfg"; then
+              echo "  WARN 用的是 TOOLCHAIN_DEFAULT，若 runner 上 pahole < 121 则 BTF 无法生成"
+            fi
+
+            echo "--- 诊断 3：宿主 pahole 版本（需 >= 116，DWARF5 需 >= 121）---"
+            pahole --version 2>/dev/null || echo "  pahole 未安装"
+
+            echo "--- 诊断 4：上游默认对照 ---"
+            echo "  target/linux/generic/config-7.3: # CONFIG_DEBUG_INFO is not set"
+            echo "  zte target 无独立 config，完全继承 generic；靠 .config 的 CONFIG_KERNEL_* 覆盖。"
+            [ "$DFAIL" -eq 0 ] && echo "  （以上依赖均满足，但 BTF 仍未生效，需检查 pahole 或内核构建日志）"
             exit 1
           fi
 
