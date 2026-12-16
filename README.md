@@ -172,10 +172,51 @@ full 版构建日志同时确认：
 TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/next/docs/README.md)。
 本仓库只负责编译，**不保证**任何机型的刷机安全性。
 
+## 编译加速（ccache）
+
+工作流按上游 [issue #269](https://github.com/fxfall/ZWRT/issues/269) 的建议启用了 **ccache + dl 双缓存**：
+
+| 缓存 | 作用 |
+|---|---|
+| `ZWRT/dl` | 源码压缩包，省下载 |
+| `ZWRT/.ccache` | 编译出的目标文件，**省编译时间（大头）** |
+
+上游给的四条避坑要点都已落实：
+
+1. **`CONFIG_DEVEL=y` 与 `CONFIG_CCACHE=y` 必须同时写** —— `CCACHE` 挂在 `if DEVEL` 下，
+   漏写 `DEVEL` 会被 `make defconfig` 静默清掉。两个符号都进了 `for sym` 校验。
+2. **`CCACHE_COMPILERCHECK=content`** —— GitHub runner 每次重建 toolchain，`gcc` 的 mtime
+   都不同；沿用默认 `mtime` 校验会让缓存**全部失效**。
+3. **`key` 末尾带 `run_id` + `restore-keys`** —— key 写死的话命中后不会回写，
+   缓存永远停在第一次的状态。
+4. **`CCACHE_MAXSIZE=4G`** —— GitHub 每仓库缓存总额 10 GB，不限制会互相挤掉。
+
+> **首次编译仍需 45–90 分钟**（要生成完整缓存），从第二次起通常降到 **15–25 分钟**。
+> 构建日志末尾的 `ccache -s` 会打印命中率，可据此确认缓存是否生效。
+
 ## 注意
 
-- 免费 runner（实测 4 核 / 15 GiB 内存 / 约 14 GB 可用磁盘）单次编译约 50 分钟–1.5 小时，`timeout-minutes: 355`。
-- `dl/` 目录做了 actions/cache，第二次起编译明显变快（实测第二次 50 分钟）。
+- runner 用 `ubuntu-24.04`（对齐上游教程），依赖清单也按上游版本补齐了
+  `cmake` / `ninja-build` / `squashfs-tools` / `python3-pyelftools` 等；
+  `python3-distutils` 在 24.04 已移除，不再列出。
+- **首次**编译约 45–90 分钟；启用 ccache 后**第二次起** 15–25 分钟。`timeout-minutes: 355`。
+- 构建前会校验 PON 关键补丁是否在上游树里（见下节），缺失直接中止。
 - 第三方包按上游 `main` 分支每次构建时实时拉取，上游更新会自动跟进；要固定版本就把工作流里
   `git clone --depth 1 --branch main` 换成具体 tag，或改用 `^<commit>` 写法。
 - 本仓库不保存任何账号密码，只用 GitHub 自带的 `GITHUB_TOKEN`，属于纯公开构建配置。
+
+## PON 关键补丁校验
+
+2026-12-13 那版固件（`r0-d3e7302`）在本机 F7005MV3 上出现过：**PON 卡在 O3、`PLOAM tx=0`
+（上行完全发不出去）、OMCI 零交互、反复 `Deactivate_ONU-ID`**。上游随后修了三处：
+
+| 提交 | 内容 |
+|---|---|
+| `562de7e` | `zte-pon: fix single-BoB XG-PON O3 laser TX blackout` (#215) |
+| `05062f7` | `zte-pon: add idempotent GPON O3 TX/SN-alloc self-heal guard` (#229) |
+| `55416e4` | `zte: clk, pon: serialize CPU PLL/A53 mux with PON SerDes reconfig` (#266) |
+
+刷入含这些修复的固件后同日恢复 O5 正常运行。为防将来 pin 到旧提交又编出卡 O3 的固件，
+工作流加了 `Verify PON critical patches present` 步骤，检查
+`738-net-zx279133-gpon-dual-bob-and-omci-crc.patch` 里是否存在
+`sn_alloc_en` / `serdes_live` / `burst_en` / `txp-gpios` 这几个关键标记，缺一即中止构建。
