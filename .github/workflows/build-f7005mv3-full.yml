@@ -358,21 +358,42 @@ jobs:
       - name: Restore ccache & dl cache
         uses: actions/cache@v4
         with:
-          # 必须两样都缓存：
+          # 缓存两样：
           #   ZWRT/dl      —— 源码压缩包，省下载时间
           #   ZWRT/.ccache —— 编译出的目标文件，省编译时间（真正的大头）
-          # 时机：必须在 git clone 之后（clone 要求目标目录为空/不存在），
-          # 本步骤位于 Clone upstream 之后，符合要求。
+          #
+          # ⚠️ 绝不能缓存 ZWRT/dl/go-mod-cache！
+          # 它是 Go 的模块缓存，含摘要与目录结构状态。跨环境恢复后
+          # go 会认为模块「已存在」而跳过下载，但实际文件可能残缺，
+          # 于是 dae 编译时出现大量：
+          #   no required module provides package .../internal/xxx
+          #   module ... found, but does not contain package ...
+          #   build constraints exclude all Go files in .../pkg/cert
+          # 这些报错看着像源码问题，其实是缓存污染。
+          # 因此下面改用 path 列表 + 构建前清理来保证干净。
           path: |
             ZWRT/dl
             ZWRT/.ccache
-          # key 末尾带 run_id：命中后仍会回写本次新编译的对象。
-          # 若把 key 写死，GitHub 命中后不再保存，缓存永远停在第一次的状态。
           key: zwrt-${{ env.DEVICE }}-${{ env.VARIANT }}-${{ hashFiles('.github/workflows/build-f7005mv3-full.yml') }}-${{ github.run_id }}
           restore-keys: |
             zwrt-${{ env.DEVICE }}-${{ env.VARIANT }}-${{ hashFiles('.github/workflows/build-f7005mv3-full.yml') }}-
             zwrt-${{ env.DEVICE }}-${{ env.VARIANT }}-
             zwrt-${{ env.DEVICE }}-
+
+      - name: Purge poisoned Go module cache
+        working-directory: ZWRT
+        run: |
+          # actions/cache 无法排除子目录，只能在恢复后删除。
+          # go-mod-cache 会污染 Go 的模块解析，必须每次构建前清掉，
+          # 让它从 dl/ 里的源码压缩包与网络重新拉取。
+          if [ -d dl/go-mod-cache ]; then
+            echo "清理 dl/go-mod-cache（$(du -sh dl/go-mod-cache 2>/dev/null | cut -f1)）"
+            rm -rf dl/go-mod-cache
+          fi
+          mkdir -p dl/go-mod-cache
+          echo "✓ dl/go-mod-cache 已重置为空"
+          # 顺带清掉可能残留的模块锁
+          find dl -maxdepth 2 -name '*.lock' -o -maxdepth 2 -name '.lock' 2>/dev/null | head -5 || true
 
       - name: Prepare ccache directory
         run: |
@@ -668,20 +689,18 @@ jobs:
           mkdir -p "$GO_MOD_CACHE"
 
           # ---------------------------------------------------------------
-          # 已知坑：dl/go-mod-cache 经缓存恢复后可能内容残缺。
+          # Go 模块缓存污染的兜底重试。
           #
-          # cache key 末尾带 run_id，永远无法精确命中，只能靠 restore-keys
-          # 前缀匹配恢复到某次旧缓存。若那份缓存里的 Go 模块目录被截断，
-          # dae 这类 Go 包会报一堆：
-          #   no required module provides package .../internal/xxx
-          #   module ... found, but does not contain package ...
-          # 看着像网络问题，其实是本地模块缓存不完整。
+          # 主修复在「Purge poisoned Go module cache」步骤：每次构建前清空
+          # dl/go-mod-cache，避免 actions/cache 恢复进来的残缺模块导致 dae
+          # 报 no required module / does not contain package /
+          # build constraints exclude all Go files。
           #
-          # 处理策略：先构建；若因 Go 模块报错失败，清空 go-mod-cache 重试一次。
-          # 只清 go-mod-cache，不动 dl/ 下的源码压缩包。
+          # 这里保留一层兜底：万一污染在使用过程中再次产生（例如某次
+          # make download 中断留下了半个模块），失败时清空缓存再来一次。
           # ---------------------------------------------------------------
           module_broken() {
-            grep -qE 'no required module provides package|does not contain package' build.log 2>/dev/null
+            grep -qE 'no required module provides package|does not contain package|build constraints exclude all Go files' build.log 2>/dev/null
           }
 
           : > build.log
