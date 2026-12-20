@@ -343,3 +343,69 @@ zte-ponctl recalibrate         ✗
 
 > 完整案例归档（含两次诊断包、28 个排查脚本、逐项排除依据）见
 > [`docs/pon-case/PON-CASE-ARCHIVE.md`](docs/pon-case/PON-CASE-ARCHIVE.md)。
+
+## IPv6 PMTU 黑洞修复（`ra_mtu=1480`）
+
+`files/uci-defaults/99-ipv6-ra-mtu` 会在首次启动时把 `dhcp.lan.ra_mtu` 设为 `1480`，
+随 `luci-app-wolmon` 包一起安装（挂在该包的 `root/etc/uci-defaults/` 下）。
+
+### 为什么需要
+
+本机 PPPoE 实际 MTU 是 **1492**（以太网 1500 − PPPoE 8）。
+但 odhcpd 若没设 `ra_mtu`，会按接口默认 **1500** 组 RA 通告给局域网客户端。
+
+客户端信了 1500，直接发 1500 字节的 IPv6 包。IPv6 规定中间设备**不允许分片**，
+只能靠 `ICMPv6 Packet Too Big` 通知发送端降 MTU —— 而本线路实测上游**从不回 PTB**：
+
+```
+Icmp6InPktTooBigs = 0
+Icmp6OutPktTooBigs = 0
+```
+
+于是所有 > 1492 的 IPv6 包被静默丢弃，形成 **PMTU 黑洞**。
+
+### 症状：小包全通，大包全丢
+
+这就是最迷惑的地方 —— `ping6` 小包 0% 丢包，网页也能打开，看起来 IPv6 完全正常，
+但一传大文件就废。实测 B 站视频分片：
+
+```
+[Dash] Fragment Loaded Error 4105
+received=474005  total=1268196  downloadTime=10002   ← 只下到 37% 就 10 秒超时
+首帧耗时 25936 ms                                     ← 等 26 秒
+```
+
+### 修复后实测边界
+
+修好后从 PC 打 B 站 CDN（`2408:8756:d0fe:400::48`），`-l` 是 ICMP 数据部分，
+实际包大小 = `-l + 48`（IPv6 头 40 + ICMPv6 头 8）：
+
+| `-l` | 实际包 | 结果 |
+|---|---|---|
+| 1440 | 1488 | ✅ OK |
+| 1450 | 1498 | ❌ FAIL |
+
+**分界点正好落在 1492**，与 PPPoE MTU 吻合，证实因果。
+
+### 验证方法
+
+```sh
+# 光猫侧：确认 ra_mtu 已应用
+uci get dhcp.lan.ra_mtu          # 期望 1480
+
+# 客户端侧：确认 RA 下发了新 MTU
+netsh interface ipv6 show subinterface
+#   期望该接口 MTU = 1480
+
+# 大包连通性（Windows 的 ping -6 不支持 -f，直接看能否收到 Reply）
+ping -6 -n 2 -l 1440 2408:8756:d0fe:400::48
+```
+
+### 排查时踩过的坑
+
+- **Windows `ping -6` 不支持 `-f`**，加了会直接报
+  `The option -f is only supported for IPv4.`，这不是网络故障，
+  容易被误读成「大包不通」。
+- **ping 成功输出是英文 `Reply from ... time=`**，若按 `TTL=` / `时间=` 匹配会误判为失败。
+- 光猫上 `ping6 -M do` 对部分 CDN 也不可靠（对方不响应 ICMP），
+  判断 PMTU 应以上面的**尺寸递减法**为准。

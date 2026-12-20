@@ -247,6 +247,25 @@ jobs:
                       print('menu override ok, %d nodes: %s' % (len(d), ', '.join(d)))" \
                 "$MENU_DST/zzz-luci-menu-titles.json"
 
+          # IPv6 RA MTU 修复：随 wolmon 包安装一个 uci-defaults 脚本，
+          # 首次启动时把 dhcp.lan.ra_mtu 设为 1480。
+          #
+          # 为什么需要：PPPoE 实际 MTU 1492，而 odhcpd 默认按 1500 组 RA，
+          # 客户端据此发 1500 字节 IPv6 包；IPv6 不允许中途分片，只能靠
+          # ICMPv6 Packet Too Big 通知，但本线路实测上游从不发 PTB
+          # （Icmp6InPktTooBigs=0），形成 PMTU 黑洞：小包通、大包全丢。
+          # 症状是 B 站等站点视频分片下到一半就超时（4105 Fragment Loaded Error）。
+          UCI_SRC="$GITHUB_WORKSPACE/files/uci-defaults/99-ipv6-ra-mtu"
+          UCI_DST="ZWRT/package/zthird/luci-app-wolmon/root/etc/uci-defaults"
+          test -f "$UCI_SRC" || { echo "::error::找不到 $UCI_SRC"; exit 1; }
+          install -d "$UCI_DST"
+          install -m 0755 "$UCI_SRC" "$UCI_DST/99-ipv6-ra-mtu"
+          # 语法自检：uci-defaults 脚本坏了会在首次启动时静默失败
+          sh -n "$UCI_DST/99-ipv6-ra-mtu" \
+            || { echo "::error::99-ipv6-ra-mtu 语法错误"; exit 1; }
+          echo "installed uci-defaults:"
+          ls -l "$UCI_DST"
+
           {
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
             echo "WOLMON_SHA=$(git -C src-wolmon rev-parse --short=7 HEAD)"

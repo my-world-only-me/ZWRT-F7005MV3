@@ -1,0 +1,60 @@
+#!/bin/sh
+# /etc/uci-defaults/99-ipv6-ra-mtu
+#
+# 修复 IPv6 PMTU 黑洞：让 odhcpd 给 LAN 下发正确的 RA MTU。
+#
+# 背景
+#   本机 PPPoE 实际 MTU = 1492（PPPoE 头占 8 字节，以太网 1500 - 8）。
+#   但 odhcpd 若未设 ra_mtu，会按接口默认 1500 通告给局域网客户端。
+#
+#   于是客户端以为链路是 1500，直接发 1500 字节的 IPv6 包。
+#   IPv6 规定中间路由器**不允许分片**，只能靠 ICMPv6 Packet Too Big
+#   通知发送端降 MTU。而实测本线路的上游从不回 PTB：
+#       Icmp6InPktTooBigs = 0
+#   结果所有 > 1492 的 IPv6 包被静默丢弃 —— 典型 PMTU 黑洞。
+#
+#   实际表现（2026-12-20 实测）：
+#     - 网页、API 等小包正常，所以「IPv6 看起来通」
+#     - B 站视频分片（1.2 MB）下到 474 KB 就超时：
+#         [Dash] Fragment Loaded Error 4105
+#         received=474005 total=1268196 downloadTime=10002
+#     - 首帧等 26 秒
+#
+#   实测 MTU 边界（修好后）：
+#     -l 1440（包 1488）=> OK
+#     -l 1450（包 1498）=> FAIL
+#   分界点正好落在 1492，确认因果。
+#
+# 修复
+#   ra_mtu = 1480，给 PPPoE 的 1492 留 12 字节余量。
+#   odhcpd 二进制里确实有此逻辑：
+#       strings /usr/sbin/odhcpd | grep -i mtu
+#       → ra_mtu
+#       → Rewriting RA MTU from %u to %u on %s
+#
+# 注意
+#   - 即使不带 PPPoE（如 DHCP/静态 WAN），1480 对 IPv6 也只是略保守，
+#     不会破坏任何正常场景，因此无条件设置，不判断 WAN 类型。
+#   - 仅在未设置时写入，避免覆盖用户手动改过的值。
+
+[ -f /etc/config/dhcp ] || exit 0
+
+CUR="$(uci -q get dhcp.lan.ra_mtu)"
+if [ "$CUR" = "1480" ]; then
+	exit 0
+fi
+
+# 用户已显式设过别的值就尊重它
+if [ -n "$CUR" ]; then
+	logger -t ipv6-ra-mtu "dhcp.lan.ra_mtu already set to $CUR, leaving as is" 2>/dev/null
+	exit 0
+fi
+
+uci set dhcp.lan.ra_mtu='1480'
+uci commit dhcp
+logger -t ipv6-ra-mtu "set dhcp.lan.ra_mtu=1480 (PPPoE MTU 1492, avoid IPv6 PMTU blackhole)" 2>/dev/null
+
+# odhcpd 需要重启才会按新 MTU 组 RA
+/etc/init.d/odhcpd restart >/dev/null 2>&1
+
+exit 0
