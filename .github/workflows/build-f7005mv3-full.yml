@@ -263,6 +263,20 @@ jobs:
           # 语法自检：uci-defaults 脚本坏了会在首次启动时静默失败
           sh -n "$UCI_DST/99-ipv6-ra-mtu" \
             || { echo "::error::99-ipv6-ra-mtu 语法错误"; exit 1; }
+
+          # 移除上游 Design 主题默认值：上游 base-files 自带
+          # /etc/uci-defaults/99-zx279133-theme，会把 luci.main.mediaurlbase
+          # 设成 /luci-static/design，但本仓库的包清单不含 luci-theme-design，
+          # 导致全新刷机后 LuCI 指向一个不存在的目录，样式全丢。
+          # 该脚本只检查 uci 项 luci.themes.Design（由它自己写入，恒真），
+          # 并不检查主题目录是否存在，拦不住。
+          # 用文件名更靠后的 99-zzz-no-design-theme 覆盖纠正（'z' > 'x'，后执行）。
+          UCI2_SRC="$GITHUB_WORKSPACE/files/uci-defaults/99-zzz-no-design-theme"
+          test -f "$UCI2_SRC" || { echo "::error::找不到 $UCI2_SRC"; exit 1; }
+          install -m 0755 "$UCI2_SRC" "$UCI_DST/99-zzz-no-design-theme"
+          sh -n "$UCI_DST/99-zzz-no-design-theme" \
+            || { echo "::error::99-zzz-no-design-theme 语法错误"; exit 1; }
+
           echo "installed uci-defaults:"
           ls -l "$UCI_DST"
 
