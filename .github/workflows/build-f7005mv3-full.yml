@@ -837,24 +837,53 @@ jobs:
             exit 1
           fi
 
-          man=$(find bin/targets -name '*.manifest' | head -1)
-          echo "manifest: $man"
-          test -f "$man" || { echo "::error::没找到 manifest"; exit 1; }
+          # 选**固件完整 manifest**，不是 packages/ 子目录里的那个。
+          #
+          # bin/targets/<target>/<subtarget>/ 下有两类 manifest：
+          #   <子目标>.manifest                 ← 固件根文件系统完整包清单（要这个）
+          #   packages/Packages.manifest        ← 仅"额外附带的 ipk 包"，不含内置包
+          #
+          # 原来的 `find ... | head -1` 会命中 packages/Packages.manifest，
+          # 于是内置包（如 luci-app-zte-iptv）在里面的确找不到，导致误判构建失败。
+          # run #28 就是这么挂的：BTF 全过，却报"镜像里没有 luci-app-zte-iptv"。
+          man=$(find bin/targets -maxdepth 3 -name '*.manifest' \
+                  -not -path '*/packages/*' 2>/dev/null | head -1)
+          if [ -z "$man" ]; then
+            # 兜底：根层没有就用任意非 packages 的
+            man=$(find bin/targets -name '*.manifest' -not -path '*/packages/*' 2>/dev/null | head -1)
+          fi
+          echo "manifest: ${man:-（未找到）}"
+          if [ -z "$man" ] || [ ! -f "$man" ]; then
+            echo "::error::没找到固件完整 manifest"
+            echo "--- 现有 manifest 文件 ---"
+            find bin/targets -name '*.manifest' 2>/dev/null || true
+            exit 1
+          fi
+          echo "--- manifest 行数: $(wc -l < "$man") ---"
+
+          FAILP=0
           for p in \
             luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd \
             luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen \
             luci-theme-maofan luci-app-maofan \
             maofan-data maofan-stun luci-mod-dashboard \
             kmod-wireguard wireguard-tools luci-proto-wireguard \
-            luci-app-wolmon
+            luci-app-wolmon etherwake \
+            kmod-usb-core kmod-usb-xhci-hcd kmod-usb-serial-option \
+            kmod-usb-net-qmi-wwan uqmi comgt usbutils \
+            luci-proto-qmi luci-proto-3g
           do
-            if grep -qE "^${p} " "$man"; then
+            if grep -qE "^${p}([[:space:]]|$)" "$man"; then
               echo "OK   镜像包含 $p"
             else
-              echo "::error::镜像里没有 $p"
-              exit 1
+              echo "MISS 镜像里没有 $p"
+              FAILP=1
             fi
           done
+          if [ "$FAILP" -ne 0 ]; then
+            echo "::error::有包未进镜像，见上面 MISS 行"
+            exit 1
+          fi
 
           # WireGuard 内核模块必须真的编进内核，否则 wg 无法建接口
           if [ -n "$kcfg" ] && grep -qx 'CONFIG_WIREGUARD=y' "$kcfg"; then
