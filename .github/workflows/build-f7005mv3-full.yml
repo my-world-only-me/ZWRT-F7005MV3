@@ -202,6 +202,7 @@ jobs:
           # 三方包按上游分支实时拉取；需要可复现就换成 --branch <tag> 或 ^<commit> 写法。
           git clone --depth 1 --branch main https://github.com/huladabang/luci-theme-maofan.git src-maofan
           git clone --depth 1 --branch main https://github.com/my1639963/luci-app-wolmon.git src-wolmon
+          git clone --depth 1 --branch main https://github.com/0x5826/openwrt-packages-extras.git src-extras
 
           mkdir -p ZWRT/package/zthird
 
@@ -218,6 +219,34 @@ jobs:
           cp -a src-wolmon/src/luci-app-wolmon ZWRT/package/zthird/luci-app-wolmon
           rm -rf ZWRT/package/zthird/luci-app-wolmon/.git \
                  ZWRT/package/zthird/luci-app-wolmon/.github
+
+          # 0x5826/openwrt-packages-extras：三个插件 + 各自的功能包
+          #   cloudflared-next              预编译二进制（Cloudflare Tunnel 客户端）
+          #   luci-app-cloudflared-next     对应 LuCI 界面
+          #   linkback                      C 守护进程（网关切换）
+          #   luci-app-linkback             对应 LuCI 界面
+          #   luci-app-modem-manager-next   蜂窝模块管理界面（功能由脚本+ucode 实现）
+          # 只取需要的，不整包拷贝（该仓库还有 lucky / tailscale / frpc 等我们不要的）
+          for p in cloudflared-next luci-app-cloudflared-next \
+                   linkback luci-app-linkback \
+                   luci-app-modem-manager-next; do
+            test -d "src-extras/$p" || { echo "::error::src-extras 缺少 $p"; exit 1; }
+            cp -a "src-extras/$p" "ZWRT/package/zthird/$p"
+            rm -rf "ZWRT/package/zthird/$p/.git" "ZWRT/package/zthird/$p/.github"
+          done
+
+          # 这三个包的 Makefile 若用 `include ../../luci.mk` 这种按 feed 深度推的相对
+          # 路径，挪到 package/zthird/ 后同样会失效，统一改写为 feed 根绝对路径。
+          # （luci-app-wolmon 已知有此问题；extras 的包先检查再改，避免误改。）
+          for d in ZWRT/package/zthird/luci-app-cloudflared-next \
+                   ZWRT/package/zthird/luci-app-linkback \
+                   ZWRT/package/zthird/luci-app-modem-manager-next; do
+            if grep -qE '^\s*include\s+\.\./\.\./luci\.mk' "$d/Makefile" 2>/dev/null; then
+              sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "$d/Makefile"
+              echo "rewrote luci.mk path: $d"
+            fi
+            grep -q 'include ' "$d/Makefile" || { echo "::error::$d/Makefile 异常"; exit 1; }
+          done
 
           # 它的 Makefile 写的是 `include ../../luci.mk`（按 luci feed 内的目录深度推的），
           # 挪到 package/zthird/ 后该相对路径不成立，会报 "luci.mk: No such file"。
@@ -513,6 +542,49 @@ jobs:
           # 其 rpcd 后端用 ucode 写，探测设备状态复用上面的 ucode-mod-socket
           CONFIG_PACKAGE_luci-app-wolmon=y
 
+          # ------------------------------------------------------------------
+          # 来自 0x5826/openwrt-packages-extras 的三个插件（含前置依赖）
+          #
+          # 该仓库的每个 LuCI 包都依赖一个同名的功能包，只装界面包是不能用的：
+          #   luci-app-cloudflared-next → cloudflared-next（预编译二进制）
+          #   luci-app-linkback         → linkback（C 守护进程）
+          #   luci-app-modem-manager-next → 无同名功能包，功能由脚本+ucode 实现
+          #
+          # cloudflared-next 的 Makefile 里有架构限制：
+          #   DEPENDS:=@(x86_64||aarch64||arm||i386)
+          # 本机是 aarch64，满足条件。
+          # ------------------------------------------------------------------
+
+          # --- 1) Cloudflare Tunnel ---
+          # cloudflared-next 预编译二进制，DEPENDS +ca-bundle（HTTPS 可信根）
+          CONFIG_PACKAGE_cloudflared-next=y
+          CONFIG_PACKAGE_luci-app-cloudflared-next=y
+
+          # --- 2) LinkBack 网关切换守护 ---
+          # linkback 是 C 程序，DEPENDS: libuci libubus libubox libblobmsg-json ip-full
+          # 这些库都是 OpenWrt 基础库，由 DEPENDS 自动带入，不必显式写。
+          # luci-app-linkback 的 LUCI_DEPENDS 额外要 ucode 全家桶，也自动带入。
+          CONFIG_PACKAGE_linkback=y
+          CONFIG_PACKAGE_luci-app-linkback=y
+
+          # --- 3) 蜂窝模块管理界面 ---
+          # LUCI_DEPENDS: ucode(+fs/ubus/uci) + kmod-usb-net + kmod-usb-serial
+          #               + kmod-usb-serial-option + kmod-usb-net-cdc-ncm
+          #               + kmod-usb-net-cdc-ether + sms-tool
+          # 其中 kmod-usb-* 与 sms-tool 下面显式列出（sms-tool 来自 packages feed
+          # 的 utils/sms-tool，用于收发短信；kmod-usb-net-cdc-ncm 是本次新增）。
+          CONFIG_PACKAGE_luci-app-modem-manager-next=y
+          CONFIG_PACKAGE_sms-tool=y
+          CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y
+
+          # ucode 运行库：三个插件的 rpcd 后端都用 ucode 写，
+          # 虽然 LUCI_DEPENDS 会自动带入，但显式写出来可避免 defconfig
+          # 在依赖解析顺序上把它们丢掉。
+          CONFIG_PACKAGE_ucode=y
+          CONFIG_PACKAGE_ucode-mod-fs=y
+          CONFIG_PACKAGE_ucode-mod-uci=y
+          CONFIG_PACKAGE_ucode-mod-ubus=y
+
           # 命令行 WOL 工具，来自 packages feed 的 net/etherwake
           # luci-app-wolmon 只负责监控与界面，实际发包用 etherwake。
           # 若哪天上游把这个包移走，编译会报 "unknown package"，
@@ -617,6 +689,17 @@ jobs:
               CONFIG_PACKAGE_luci-proto-qmi \
               CONFIG_PACKAGE_luci-proto-3g \
               CONFIG_PACKAGE_usbutils \
+              CONFIG_PACKAGE_kmod-usb-net-cdc-ncm \
+              CONFIG_PACKAGE_sms-tool \
+              CONFIG_PACKAGE_cloudflared-next \
+              CONFIG_PACKAGE_luci-app-cloudflared-next \
+              CONFIG_PACKAGE_linkback \
+              CONFIG_PACKAGE_luci-app-linkback \
+              CONFIG_PACKAGE_luci-app-modem-manager-next \
+              CONFIG_PACKAGE_ucode \
+              CONFIG_PACKAGE_ucode-mod-fs \
+              CONFIG_PACKAGE_ucode-mod-uci \
+              CONFIG_PACKAGE_ucode-mod-ubus \
               CONFIG_CCACHE \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO \
@@ -690,6 +773,17 @@ jobs:
           CONFIG_PACKAGE_luci-proto-qmi=y
           CONFIG_PACKAGE_luci-proto-3g=y
           CONFIG_PACKAGE_usbutils=y
+          CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y
+          CONFIG_PACKAGE_sms-tool=y
+          CONFIG_PACKAGE_cloudflared-next=y
+          CONFIG_PACKAGE_luci-app-cloudflared-next=y
+          CONFIG_PACKAGE_linkback=y
+          CONFIG_PACKAGE_luci-app-linkback=y
+          CONFIG_PACKAGE_luci-app-modem-manager-next=y
+          CONFIG_PACKAGE_ucode=y
+          CONFIG_PACKAGE_ucode-mod-fs=y
+          CONFIG_PACKAGE_ucode-mod-uci=y
+          CONFIG_PACKAGE_ucode-mod-ubus=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
@@ -904,7 +998,12 @@ jobs:
             luci-app-wolmon etherwake \
             kmod-usb-core kmod-usb-xhci-hcd kmod-usb-serial-option \
             kmod-usb-net-qmi-wwan uqmi comgt usbutils \
-            luci-proto-qmi luci-proto-3g
+            luci-proto-qmi luci-proto-3g \
+            kmod-usb-net-cdc-ncm sms-tool \
+            cloudflared-next luci-app-cloudflared-next \
+            linkback luci-app-linkback \
+            luci-app-modem-manager-next \
+            ucode ucode-mod-fs ucode-mod-uci ucode-mod-ubus
           do
             if grep -qE "^${p}([[:space:]]|$)" "$man"; then
               echo "OK   镜像包含 $p"
