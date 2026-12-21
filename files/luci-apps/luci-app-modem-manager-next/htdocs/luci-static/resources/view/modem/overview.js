@@ -316,6 +316,7 @@ return view.extend({
 		const firstDev = self.devicesList[0] || {};
 		const hwSection = E('fieldset', { 'class': 'cbi-section' }, [
 			E('legend', {}, _('Hardware Information')),
+			E('div', { 'class': 'cbi-section-node' }, [
 			E('table', { 'class': 'table cbi-section-table' }, [
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'width': '16%' }, _('Manufacturer')),
@@ -342,11 +343,13 @@ return view.extend({
 					E('td', { 'class': 'td left', 'id': 'modem_sim_val' }, '-')
 				])
 			])
+			])
 		]);
 		container.appendChild(hwSection);
 
 		const sigSection = E('fieldset', { 'class': 'cbi-section' }, [
 			E('legend', {}, _('Cellular Network and Signal Metrics')),
+			E('div', { 'class': 'cbi-section-node' }, [
 			E('table', { 'class': 'table cbi-section-table' }, [
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'width': '16%' }, _('Operator')),
@@ -379,11 +382,13 @@ return view.extend({
 					E('td', { 'class': 'td left', 'id': 'modem_sig_sinr' }, '-')
 				])
 			])
+			])
 		]);
 		container.appendChild(sigSection);
 
 		const connSection = E('fieldset', { 'class': 'cbi-section' }, [
 			E('legend', {}, _('Network Interface Connection')),
+			E('div', { 'class': 'cbi-section-node' }, [
 			E('table', { 'class': 'table cbi-section-table' }, [
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'width': '16%' }, _('Connection State')),
@@ -409,6 +414,7 @@ return view.extend({
 					E('td', { 'class': 'td left' }, _('Traffic Statistics')),
 					E('td', { 'class': 'td left', 'colspan': '3', 'id': 'modem_net_traffic' }, '-')
 				])
+			])
 			]),
 			E('div', { 'style': 'margin-top: 15px; display: flex; gap: 10px;' }, [
 				E('input', {
