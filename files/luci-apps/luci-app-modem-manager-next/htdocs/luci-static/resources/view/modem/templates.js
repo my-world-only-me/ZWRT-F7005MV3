@@ -55,8 +55,27 @@ return view.extend({
 		]);
 	},
 
-	render: function(tplData) {
+		/* 让 .cbi-section 内的 h3 小节标题与主题层级一致。
+	   本插件原先用 <fieldset><legend>，legend 会骑在卡片边框上且不受 padding 影响，
+	   已统一改为框架同款的 <div class="cbi-section"><h3>…</h3>。 */
+	injectSectionStyle: function() {
+		if (document.getElementById('modem_section_style'))
+			return;
+
+		document.head.appendChild(E('style', { 'id': 'modem_section_style' }, [
+			'.cbi-section > h3 {',
+			'  font-size: 15px;',
+			'  font-weight: 650;',
+			'  color: var(--mf-ink, currentColor);',
+			'  margin: 0 0 12px;',
+			'  padding: 0;',
+			'  line-height: 1.4;',
+			'}'
+		].join('\n')));
+	},
+render: function(tplData) {
 		const self = this;
+		self.injectSectionStyle();
 		const templates = Array.isArray(tplData) ? tplData : ((tplData && Array.isArray(tplData.templates)) ? tplData.templates : []);
 
 		const container = E('div', { 'class': 'cbi-map' }, [
@@ -98,8 +117,8 @@ return view.extend({
 			])
 		].concat(rows);
 
-		const listSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Preset Template Library')),
+		const listSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Preset Template Library')),
 			E('table', { 'class': 'table cbi-section-table' }, tableRows)
 		]);
 		container.appendChild(listSection);

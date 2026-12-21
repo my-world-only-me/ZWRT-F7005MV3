@@ -283,9 +283,46 @@ return view.extend({
 		}
 	},
 
+	/**
+	 * 修正卡片结构与主题一致。
+	 *
+	 * 背景：本插件原先用原生 <fieldset class="cbi-section"><legend>…</legend>，
+	 * 而 LuCI 框架（form.js）生成的 section 结构与主题 CSS 都是按
+	 *     <div class="cbi-section"><h3>标题</h3><div class="cbi-section-node">…
+	 * 来设计的：
+	 *   - form.js 里 "cbi-section" 出现 58 次，而 "legend" 出现 0 次；
+	 *   - 标题统一用 h3，主题 #maincontent h3 有明确定义
+	 *     （15px / 650 / margin: 0 0 12px）。
+	 *
+	 * 用 <legend> 的问题：legend 是 fieldset 的特殊子元素，浏览器原型上让它
+	 * 骑在 fieldset 的上边框线上，且 fieldset 的 padding-left 对它不生效。
+	 * 于是标题既压在边框上、又比表格内容向左偏 20px。这不是 CSS 能干净修好的，
+	 * 用 padding 硬推只会把文字从边框上挪开但位置仍不自然。
+	 *
+	 * 所以这里统一把 legend 换成了框架同款的 h3。
+	 */
+	injectSectionStyle: function() {
+		if (document.getElementById('modem_section_style'))
+			return;
+
+		document.head.appendChild(E('style', { 'id': 'modem_section_style' }, [
+			/* 卡片内 h3 作为小节标题：与大标题拉开层级，不与 .cbi-map 的 h2 混淆 */
+			'.cbi-section > h3 {',
+			'  font-size: 15px;',
+			'  font-weight: 650;',
+			'  color: var(--mf-ink, currentColor);',
+			'  margin: 0 0 12px;',
+			'  padding: 0;',
+			'  line-height: 1.4;',
+			'}'
+		].join('\n')));
+	},
+
 	render: function(devicesData) {
 		const self = this;
 		self.devicesList = Array.isArray(devicesData) ? devicesData : ((devicesData && Array.isArray(devicesData.devices)) ? devicesData.devices : []);
+
+		self.injectSectionStyle();
 
 		const container = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Cellular Modem Manager') + ' - ' + _('Overview')),
@@ -314,8 +351,8 @@ return view.extend({
 		self.selectedNet = self.devicesList[0].primary_net;
 
 		const firstDev = self.devicesList[0] || {};
-		const hwSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Hardware Information')),
+		const hwSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Hardware Information')),
 			E('div', { 'class': 'cbi-section-node' }, [
 			E('table', { 'class': 'table cbi-section-table' }, [
 				E('tr', { 'class': 'tr' }, [
@@ -347,8 +384,8 @@ return view.extend({
 		]);
 		container.appendChild(hwSection);
 
-		const sigSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Cellular Network and Signal Metrics')),
+		const sigSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Cellular Network and Signal Metrics')),
 			E('div', { 'class': 'cbi-section-node' }, [
 			E('table', { 'class': 'table cbi-section-table' }, [
 				E('tr', { 'class': 'tr' }, [
@@ -386,8 +423,8 @@ return view.extend({
 		]);
 		container.appendChild(sigSection);
 
-		const connSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Network Interface Connection')),
+		const connSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Network Interface Connection')),
 			E('div', { 'class': 'cbi-section-node' }, [
 			E('table', { 'class': 'table cbi-section-table' }, [
 				E('tr', { 'class': 'tr' }, [

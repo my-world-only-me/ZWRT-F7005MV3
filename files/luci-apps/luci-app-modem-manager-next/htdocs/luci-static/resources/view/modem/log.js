@@ -45,8 +45,27 @@ return view.extend({
 		}).catch(function() {});
 	},
 
-	render: function(logData) {
+		/* 让 .cbi-section 内的 h3 小节标题与主题层级一致。
+	   本插件原先用 <fieldset><legend>，legend 会骑在卡片边框上且不受 padding 影响，
+	   已统一改为框架同款的 <div class="cbi-section"><h3>…</h3>。 */
+	injectSectionStyle: function() {
+		if (document.getElementById('modem_section_style'))
+			return;
+
+		document.head.appendChild(E('style', { 'id': 'modem_section_style' }, [
+			'.cbi-section > h3 {',
+			'  font-size: 15px;',
+			'  font-weight: 650;',
+			'  color: var(--mf-ink, currentColor);',
+			'  margin: 0 0 12px;',
+			'  padding: 0;',
+			'  line-height: 1.4;',
+			'}'
+		].join('\n')));
+	},
+render: function(logData) {
 		const self = this;
+		self.injectSectionStyle();
 		let initialLog = (typeof logData === 'string') ? logData : ((logData && logData.log) ? logData.log : '');
 		if (!initialLog) initialLog = _('No log entries recorded yet.');
 
@@ -55,8 +74,8 @@ return view.extend({
 			E('div', { 'class': 'cbi-map-descr' }, _('View background AT command traces, hardware detection events, and auto-reconnect activities.'))
 		]);
 
-		const logSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', { 'style': 'display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box;' }, [
+		const logSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box;' }, [
 				E('span', {}, _('Modem Manager Logs')),
 				E('span', { 'style': 'display: inline-flex; gap: 8px; align-items: center; margin-left: auto;' }, [
 					E('input', {

@@ -455,8 +455,27 @@ return view.extend({
 		document.body.removeChild(a);
 	},
 
-	render: function(devicesData) {
+		/* 让 .cbi-section 内的 h3 小节标题与主题层级一致。
+	   本插件原先用 <fieldset><legend>，legend 会骑在卡片边框上且不受 padding 影响，
+	   已统一改为框架同款的 <div class="cbi-section"><h3>…</h3>。 */
+	injectSectionStyle: function() {
+		if (document.getElementById('modem_section_style'))
+			return;
+
+		document.head.appendChild(E('style', { 'id': 'modem_section_style' }, [
+			'.cbi-section > h3 {',
+			'  font-size: 15px;',
+			'  font-weight: 650;',
+			'  color: var(--mf-ink, currentColor);',
+			'  margin: 0 0 12px;',
+			'  padding: 0;',
+			'  line-height: 1.4;',
+			'}'
+		].join('\n')));
+	},
+render: function(devicesData) {
 		const self = this;
+		self.injectSectionStyle();
 		self.devicesList = Array.isArray(devicesData) ? devicesData : ((devicesData && Array.isArray(devicesData.devices)) ? devicesData.devices : []);
 		self.loadFavorites();
 
@@ -492,8 +511,8 @@ return view.extend({
 		container.appendChild(portStatusBar);
 
 		// Favorites and Presets Section
-		const presetsSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', { 'style': 'display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box;' }, [
+		const presetsSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box;' }, [
 				E('span', {}, _('Command Presets and Favorites')),
 				E('span', { 'style': 'display: inline-flex; gap: 8px; align-items: center; margin-left: auto;' }, [
 					E('input', {
@@ -538,8 +557,8 @@ return view.extend({
 		});
 
 		// Command Input Bar (Positioned ABOVE Output Box)
-		const inputSection = E('fieldset', { 'class': 'cbi-section', 'style': 'margin-bottom: 15px; position: relative;' }, [
-			E('legend', {}, _('Command Execution')),
+		const inputSection = E('div', { 'class': 'cbi-section', 'style': 'margin-bottom: 15px; position: relative;' }, [
+			E('h3', {}, _('Command Execution')),
 			E('div', { 'class': 'cbi-section-node', 'style': 'padding: 10px;' }, [
 				E('div', { 'style': 'display: flex; gap: 10px; align-items: center;' }, [
 					E('input', {
@@ -589,8 +608,8 @@ return view.extend({
 		container.appendChild(inputSection);
 
 		// Terminal Output Box (Positioned BELOW Input Bar)
-		const outputSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', { 'style': 'display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box;' }, [
+		const outputSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', { 'style': 'display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box;' }, [
 				E('span', {}, _('Interactive Console Output')),
 				E('span', { 'style': 'display: inline-flex; gap: 8px; align-items: center; margin-left: auto;' }, [
 					E('input', {

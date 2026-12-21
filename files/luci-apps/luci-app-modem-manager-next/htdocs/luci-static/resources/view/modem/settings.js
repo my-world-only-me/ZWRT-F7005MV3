@@ -206,8 +206,27 @@ return view.extend({
 			});
 	},
 
-	render: function(loadData) {
+		/* 让 .cbi-section 内的 h3 小节标题与主题层级一致。
+	   本插件原先用 <fieldset><legend>，legend 会骑在卡片边框上且不受 padding 影响，
+	   已统一改为框架同款的 <div class="cbi-section"><h3>…</h3>。 */
+	injectSectionStyle: function() {
+		if (document.getElementById('modem_section_style'))
+			return;
+
+		document.head.appendChild(E('style', { 'id': 'modem_section_style' }, [
+			'.cbi-section > h3 {',
+			'  font-size: 15px;',
+			'  font-weight: 650;',
+			'  color: var(--mf-ink, currentColor);',
+			'  margin: 0 0 12px;',
+			'  padding: 0;',
+			'  line-height: 1.4;',
+			'}'
+		].join('\n')));
+	},
+render: function(loadData) {
 		const self = this;
+		self.injectSectionStyle();
 		const devicesData = loadData ? loadData[0] : null;
 		self.configData = loadData ? loadData[1] : {};
 		self.cellLockData = loadData ? loadData[2] : {};
@@ -241,8 +260,8 @@ return view.extend({
 		}
 
 		// Target Modem Selector
-		const selectorNode = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Target Modem Selection')),
+		const selectorNode = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Target Modem Selection')),
 			E('div', { 'class': 'cbi-section-node' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('Target Modem')),
@@ -286,8 +305,8 @@ return view.extend({
 		if (!matchedInList && activeConfigPort !== '') customOptAttrs.selected = '';
 		portSelectOptions.push(E('option', customOptAttrs, _('Manual Custom Path')));
 
-		const portSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Serial Port and Communication Configuration')),
+		const portSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Serial Port and Communication Configuration')),
 			E('div', { 'class': 'cbi-section-node' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('Primary AT Port')),
@@ -367,8 +386,8 @@ return view.extend({
 			]));
 		});
 
-		const modeSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Driver Protocol and Operation Mode')),
+		const modeSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Driver Protocol and Operation Mode')),
 			E('div', { 'class': 'cbi-section-node' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('Driver Mode')),
@@ -387,8 +406,8 @@ return view.extend({
 		const isCellLocked = !!(self.cellLockData && self.cellLockData.locked);
 		const cellLockType = isCellLocked ? (self.cellLockData.mode || 'nr5g') : 'none';
 
-		const cellLockSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Base Station Cell Locking')),
+		const cellLockSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Base Station Cell Locking')),
 			E('div', { 'class': 'cbi-section-node' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('Cell Lock Mode')),
@@ -506,8 +525,8 @@ return view.extend({
 		container.appendChild(cellLockSection);
 
 		// Network RAT and Band Locking Section
-		const ratSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Network Access Technology and Band Locking')),
+		const ratSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Network Access Technology and Band Locking')),
 			E('div', { 'class': 'cbi-section-node' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('Access Technology Preference')),
@@ -559,8 +578,8 @@ return view.extend({
 		const activeApn = (self.apnData && self.apnData.apn) ? self.apnData.apn : '';
 		const activePdp = (self.apnData && self.apnData.pdp_type) ? self.apnData.pdp_type : 'IPV4V6';
 
-		const apnSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, _('Access Point Name (APN) Settings')),
+		const apnSection = E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, _('Access Point Name (APN) Settings')),
 			E('div', { 'class': 'cbi-section-node' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('APN Name')),
