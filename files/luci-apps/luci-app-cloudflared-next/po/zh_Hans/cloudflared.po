@@ -29,7 +29,7 @@ msgstr "Cloudflare 零信任安全服务帮助你从网络内外部获取最大�
 #: applications/luci-app-cloudflared/htdocs/luci-static/resources/view/cloudflared/config.js:39
 #: applications/luci-app-cloudflared/root/usr/share/luci/menu.d/luci-app-cloudflared.json:3
 msgid "Cloudflare Zero Trust Tunnel"
-msgstr "Cloudflare 零信任隧道"
+msgstr "Cloudflare"
 
 #: applications/luci-app-cloudflared/htdocs/luci-static/resources/view/cloudflared/config.js:69
 msgid "Config file path"

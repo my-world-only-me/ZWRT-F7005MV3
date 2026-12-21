@@ -2,7 +2,7 @@ msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\n"
 
 msgid "LinkBack 链路守护"
-msgstr "网关切换"
+msgstr "LinkBack"
 
 msgid "Overview"
 msgstr "概览"

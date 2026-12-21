@@ -1,8 +1,7 @@
 {
 	"admin/network/modem": {
 		"title": "Modem Manager",
-		"order": 65,
-		"action": {
+		"order": 65,		"action": {
 			"type": "firstchild"
 		},
 		"depends": {
