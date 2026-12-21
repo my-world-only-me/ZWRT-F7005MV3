@@ -226,12 +226,25 @@ jobs:
           #   linkback                      C 守护进程（网关切换）
           #   luci-app-linkback             对应 LuCI 界面
           #   luci-app-modem-manager-next   蜂窝模块管理界面（功能由脚本+ucode 实现）
-          # 只取需要的，不整包拷贝（该仓库还有 lucky / tailscale / frpc 等我们不要的）
+          #
+          # 采用「本仓库优先、上游兜底」策略：
+          #   若 files/luci-apps/<包名>/ 存在 → 用本仓库的版本（可自由自定义）
+          #   若不存在                        → 从 src-extras 拉上游版本
+          # 三个前端包（luci-app-*）已纳管到本仓库，功能包（linkback/cloudflared-next）
+          # 仍是二进制或 C 守护进程，继续走上游。
+          LOCAL_APPS="$GITHUB_WORKSPACE/files/luci-apps"
           for p in cloudflared-next luci-app-cloudflared-next \
                    linkback luci-app-linkback \
                    luci-app-modem-manager-next; do
-            test -d "src-extras/$p" || { echo "::error::src-extras 缺少 $p"; exit 1; }
-            cp -a "src-extras/$p" "ZWRT/package/zthird/$p"
+            if [ -d "$LOCAL_APPS/$p" ]; then
+              echo "使用本仓库版本: files/luci-apps/$p"
+              cp -a "$LOCAL_APPS/$p" "ZWRT/package/zthird/$p"
+            else
+              test -d "src-extras/$p" \
+                || { echo "::error::本仓库与 src-extras 都没有 $p"; exit 1; }
+              echo "使用上游版本: src-extras/$p"
+              cp -a "src-extras/$p" "ZWRT/package/zthird/$p"
+            fi
             rm -rf "ZWRT/package/zthird/$p/.git" "ZWRT/package/zthird/$p/.github"
           done
 
@@ -518,6 +531,19 @@ jobs:
 
           # 本仓库追加：猫饭面板四件套 + 首页兜底
           CONFIG_PACKAGE_luci-theme-maofan=y
+
+          # 显式禁用上游 Design 主题。
+          #
+          # 为什么需要显式写 not set：package/fxfall/luci-theme-design 的
+          # LUCI_DEPENDS:=+luci-base，只要 luci 相关骨架被选中它就会被默认带进来，
+          # 于是 .config 里出现 CONFIG_PACKAGE_luci-theme-design=y。
+          # 该主题自带 /etc/uci-defaults/30_luci-theme-design，会无条件把
+          # luci.main.mediaurlbase 设成 /luci-static/design，抢在 maofan 前面生效。
+          #
+          # 虽然我们有 99-zzz-no-design-theme 兜底改写，但那是运行期补救；
+          # 直接在构建期不装这个包更干净：少约 1MB 体积、少一项 Design Config 菜单、
+          # 也少一个开机改主题的脚本。本仓库固定用 maofan，不需要 Design。
+          # CONFIG_PACKAGE_luci-theme-design is not set
           # 猫饭面板：app 注册 admin/dashboard（zzz 前缀，晚于 luci-mod-dashboard 加载，胜出），
           # maofan-data 是它的硬依赖，maofan-stun 提供 C 版 NAT 探测
           CONFIG_PACKAGE_luci-app-maofan=y
