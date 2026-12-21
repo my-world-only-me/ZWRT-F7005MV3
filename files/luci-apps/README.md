@@ -17,14 +17,43 @@
 
 ## 当前纳管的包
 
-| 目录 | 对应上游 | 说明 |
+| 目录 | 对应上游 | 构建状态 |
 |---|---|---|
-| `luci-app-linkback/` | `0x5826/openwrt-packages-extras/luci-app-linkback` | LinkBack 网关切换界面 |
-| `luci-app-cloudflared-next/` | `0x5826/openwrt-packages-extras/luci-app-cloudflared-next` | Cloudflare Tunnel 界面 |
-| `luci-app-modem-manager-next/` | `0x5826/openwrt-packages-extras/luci-app-modem-manager-next` | 蜂窝模块管理界面 |
+| `luci-app-modem-manager-next/` | `0x5826/openwrt-packages-extras/luci-app-modem-manager-next` | **已启用** |
+| `luci-app-linkback/` | `0x5826/openwrt-packages-extras/luci-app-linkback` | 已移除，源码保留 |
+| `luci-app-cloudflared-next/` | `0x5826/openwrt-packages-extras/luci-app-cloudflared-next` | 已移除，源码保留 |
 
-> 注意：只纳管**前端界面包**。它们依赖的功能包（`linkback`、`cloudflared-next`）仍是二进制/守护进程，
-> 继续从上游拉取，不在本目录。
+> 「已移除，源码保留」表示该包不进固件，但源码留在仓库里方便随时启用或参考。
+> 对应功能包（`linkback`、`cloudflared-next`）也一并移除，同样不再拉取。
+
+### 如何重新启用已移除的包
+
+需要改两处（都在 `.github/workflows/build-f7005mv3-full.yml`）：
+
+**1. `Fetch third-party packages` 步骤的循环**
+
+```bash
+for p in luci-app-modem-manager-next; do
+```
+
+改成：
+
+```bash
+for p in luci-app-modem-manager-next luci-app-linkback; do
+```
+
+同时更新紧随其后的 `for d in ...` 那个 Makefile 改写循环。
+功能包（若有）也要加进循环，它们从 `src-extras` 拉。
+
+**2. `.config` 段与两处校验清单**
+
+```bash
+CONFIG_PACKAGE_luci-app-linkback=y   # .config 段
+```
+
+并同步补进 `for sym in ...` 校验清单、`defconfig` 重试块、以及镜像 manifest
+校验清单（三处必须齐，否则 `tools/check_config_sync.py` 会报不一致）。
+
 
 ## 修改注意事项
 
