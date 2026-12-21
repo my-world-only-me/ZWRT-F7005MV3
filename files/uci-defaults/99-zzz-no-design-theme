@@ -1,39 +1,31 @@
 #!/bin/sh
 # /etc/uci-defaults/99-zzz-no-design-theme
 #
-# 纠正上游 base-files 注入的 Design 主题默认值。
+# 强制把 LuCI 默认主题纠正为 maofan（或 bootstrap），避免落到 Design。
 #
 # 背景
-#   上游 base-files 自带 /etc/uci-defaults/99-zx279133-theme，内容大意是：
-#       uci set luci.main.mediaurlbase=/luci-static/design
-#       uci set luci.main.zx279133_theme=design-v1
-#       uci commit luci
-#   它本意是让新装机默认用 Design 主题，**但前提是 luci-theme-design 得真的装进来**。
-#   实际本仓库的包清单没有包含该主题，于是全新刷机后 mediaurlbase 指向一个
-#   不存在的目录 /www/luci-static/design，LuCI 样式全丢。
-#   该脚本自己只检查了 `uci get luci.themes.Design`（这个 UCI 项由它自己写入，
-#   恒为真），并没有检查主题目录是否存在，所以拦不住。
+#   上游 base-files 自带 /etc/uci-defaults/99-zx279133-theme，会把：
+#       luci.main.mediaurlbase = /luci-static/design
+#       luci.main.zx279133_theme = design-v1
+#   并且 feeds 里确实有 luci-theme-design 包，会被依赖带进固件，
+#   所以 /www/luci-static/design 通常是真的存在的 —— 上一版脚本
+#   用「目录存在就跳过」做守卫，结果完全失效，什么都不做。
+#
+#   本仓库固定安装 CONFIG_PACKAGE_luci-theme-maofan=y，
+#   因此应当以 maofan 为准。
 #
 # 做法
-#   本脚本文件名排序晚于 99-zx279133-theme（'z' > 'x'），因此后执行，
-#   把主题纠正为实际存在的目录：
-#       1) 优先 maofan（本仓库固定安装 CONFIG_PACKAGE_luci-theme-maofan=y）
-#       2) 退而用 bootstrap（OpenWrt 自带，一定存在）
+#   1) 只要 mediaurlbase 指向 design（或为空），就改成 maofan → bootstrap
+#   2) 用户主动选过别的主题（非 design / 非空 / 非 bootstrap 默认）则尊重
+#   3) 保留 zx279133_theme=design-v1 这个 marker，让上游脚本下次早启动早退
 #
-# 保守性
-#   - 若 /www/luci-static/design 确实存在（即真的装了 design），直接退出不干预。
-#   - 只改 mediaurlbase 与残留的 luci.themes.Design 项；
-#     保留 zx279133_theme=design-v1 这个 marker，让上游脚本下次启动时早退，
-#     避免两边来回改写。
+# 说明
+#   Design 主题本身不删除（它是上游依赖带进来的，删除会让依赖不满足），
+#   只是不作为默认主题。
 
 [ -f /etc/config/luci ] || exit 0
 
-# 真有 design 主题就不动
-if [ -d /www/luci-static/design ]; then
-	exit 0
-fi
-
-# 选一个实际存在的主题目录
+# 选一个可用的目标主题：maofan 优先，其次 bootstrap
 target=''
 for t in maofan bootstrap; do
 	if [ -d "/www/luci-static/$t" ]; then
@@ -41,25 +33,28 @@ for t in maofan bootstrap; do
 		break
 	fi
 done
-
 [ -n "$target" ] || exit 0
 
 cur="$(uci -q get luci.main.mediaurlbase)"
-if [ "$cur" = "$target" ]; then
-	# 已正确，顺手清掉指向不存在主题的残留项
-	uci -q get luci.themes.Design >/dev/null && {
-		uci -q delete luci.themes.Design
+
+# 只在「指向 design」或「未设置」时接管。
+# 用户如果主动选了别的（比如 bootstrap-light），不动。
+case "$cur" in
+	''|/luci-static/design)
+		uci -q set luci.main.mediaurlbase="$target"
 		uci -q commit luci
-	}
-	exit 0
+		logger -t no-design-theme \
+			"mediaurlbase: ${cur:-<unset>} -> $target" 2>/dev/null
+		;;
+	*)
+		# 已经是别的主题，仅确保 marker 存在，避免上游脚本反复改写
+		;;
+esac
+
+# 写入 marker，让上游 99-zx279133-theme 下次启动时命中早退分支
+if [ "$(uci -q get luci.main.zx279133_theme)" != "design-v1" ]; then
+	uci -q set luci.main.zx279133_theme='design-v1'
+	uci -q commit luci
 fi
-
-uci -q set luci.main.mediaurlbase="$target"
-# luci.themes.Design 指向的是未安装的路径，属于脏数据
-uci -q delete luci.themes.Design
-uci -q commit luci
-
-logger -t no-design-theme \
-	"mediaurlbase: ${cur:-<unset>} -> $target (design theme not installed)" 2>/dev/null
 
 exit 0
