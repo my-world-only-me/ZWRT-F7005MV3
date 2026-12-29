@@ -257,6 +257,18 @@ jobs:
                  ZWRT/package/zthird/luci-app-cloudflared/scripts
           test -f ZWRT/package/zthird/luci-app-cloudflared/Makefile \
             || { echo "::error::luci-app-cloudflared Makefile 缺失"; exit 1; }
+          # 菜单标题：Cloudflared 隧道 -> Cloudflared Tunnel
+          CF_MENU="ZWRT/package/zthird/luci-app-cloudflared/root/usr/share/luci/menu.d/luci-app-cloudflared.json"
+          if [ -f "$CF_MENU" ]; then
+            python3 - "$CF_MENU" <<'PY'
+          import sys, io
+          p=sys.argv[1]
+          s=io.open(p,encoding='utf-8').read()
+          s=s.replace('"Cloudflared \u96a7\u9053"','"Cloudflared Tunnel"')
+          io.open(p,'w',encoding='utf-8').write(s)
+          print('cloudflared menu title ->', 'Cloudflared Tunnel' if 'Cloudflared Tunnel' in s else 'FAIL')
+          PY
+          fi
           echo "prepared luci-app-cloudflared"
 
           # luci-app-wolmon：包在 src/luci-app-wolmon 子目录（不是仓库根）
