@@ -1,7 +1,8 @@
 name: Build ZWRT F7005MV3 full
 
-# full 变体：在 plus 的基础上再加编上游内置的 6 个插件（ZTE IPTV / prism / flowproxy /
-# dae / mcfast / lumen），并启用它们依赖的 eBPF 工具链与内核 BTF。
+# full 变体：精简自用版。保留 ZWRT 底层适配 + 猫饭面板 + ZTE IPTV + dae/mcfast/lumen +
+# WireGuard + WoL，追加 AdGuard Home；移除 prism / flowproxy 两个未用插件，
+# 以及 USB 4G/5G 拨号（modem-manager / qmi / 3g）整套依赖。
 #
 # 触发方式：本工作流只在 full 分支上响应 push；main 分支上仍由
 # build-f7005mv3-plus.yml 负责 plus 变体，两者 tag / artifact 互不覆盖。
@@ -202,7 +203,7 @@ jobs:
           # 三方包按上游分支实时拉取；需要可复现就换成 --branch <tag> 或 ^<commit> 写法。
           git clone --depth 1 --branch main https://github.com/huladabang/luci-theme-maofan.git src-maofan
           git clone --depth 1 --branch main https://github.com/my1639963/luci-app-wolmon.git src-wolmon
-          git clone --depth 1 --branch main https://github.com/0x5826/openwrt-packages-extras.git src-extras
+          git clone --depth 1 --branch main https://github.com/MinimaxFlora/luci-app-adguardhome.git src-adguardhome
 
           mkdir -p ZWRT/package/zthird
 
@@ -215,45 +216,36 @@ jobs:
             cp -a "src-maofan/packages/$p" "ZWRT/package/zthird/$p"
           done
 
+          # AdGuard Home LuCI 管理页（含 zh_Hans 翻译）；核心由 packages feed 的 adguardhome 提供。
+          cp -a src-adguardhome ZWRT/package/zthird/luci-app-adguardhome
+          rm -rf ZWRT/package/zthird/luci-app-adguardhome/.git \
+                 ZWRT/package/zthird/luci-app-adguardhome/.github \
+                 ZWRT/package/zthird/luci-app-adguardhome/docs
+          # 修正 luci.mk 相对路径（部分版本写作 ../../luci.mk）
+          AGH_MK_PKG="ZWRT/package/zthird/luci-app-adguardhome/Makefile"
+          if grep -qE '^\s*include\s+\.\./\.\./luci\.mk' "$AGH_MK_PKG" 2>/dev/null; then
+            sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "$AGH_MK_PKG"
+            echo "rewrote luci.mk path: luci-app-adguardhome"
+          fi
+          grep -q 'include ' "$AGH_MK_PKG" || { echo "::error::luci-app-adguardhome Makefile 异常"; exit 1; }
+          # 默认不启用服务，也不接管 dnsmasq / 53 端口。
+          AGH_CFG="ZWRT/package/zthird/luci-app-adguardhome/root/etc/config/AdGuardHome"
+          if [ -f "$AGH_CFG" ]; then
+            sed -i "s/option redirect 'dnsmasq-upstream'/option redirect 'none'/" "$AGH_CFG" || true
+            grep -q "option redirect 'none'" "$AGH_CFG" \
+              || sed -i "s/option redirect '[^']*'/option redirect 'none'/" "$AGH_CFG" || true
+            grep -q "option enabled '0'" "$AGH_CFG" \
+              || echo "::warning::AdGuardHome 默认未关闭，将在首次启动的 uci-defaults 中纠正"
+          fi
+          echo "prepared luci-app-adguardhome"
+
           # luci-app-wolmon：包在 src/luci-app-wolmon 子目录（不是仓库根）
           cp -a src-wolmon/src/luci-app-wolmon ZWRT/package/zthird/luci-app-wolmon
           rm -rf ZWRT/package/zthird/luci-app-wolmon/.git \
                  ZWRT/package/zthird/luci-app-wolmon/.github
 
-          # 0x5826/openwrt-packages-extras：只保留蜂窝模块管理插件
-          #   luci-app-modem-manager-next   蜂窝模块管理界面（功能由脚本+ucode 实现）
-          #
-          # 注：linkback 与 cloudflared 两个插件已从构建中移除（含其功能包），
-          # 原因见下方 .config 处的说明。它们的源码仍保留在 files/luci-apps/ 下，
-          # 若以后想启用，把包名加回本循环并在 .config 里打开即可。
-          #
-          # 采用「本仓库优先、上游兜底」策略：
-          #   若 files/luci-apps/<包名>/ 存在 → 用本仓库的版本（可自由自定义）
-          #   若不存在                        → 从 src-extras 拉上游版本
-          LOCAL_APPS="$GITHUB_WORKSPACE/files/luci-apps"
-          for p in luci-app-modem-manager-next; do
-            if [ -d "$LOCAL_APPS/$p" ]; then
-              echo "使用本仓库版本: files/luci-apps/$p"
-              cp -a "$LOCAL_APPS/$p" "ZWRT/package/zthird/$p"
-            else
-              test -d "src-extras/$p" \
-                || { echo "::error::本仓库与 src-extras 都没有 $p"; exit 1; }
-              echo "使用上游版本: src-extras/$p"
-              cp -a "src-extras/$p" "ZWRT/package/zthird/$p"
-            fi
-            rm -rf "ZWRT/package/zthird/$p/.git" "ZWRT/package/zthird/$p/.github"
-          done
-
-          # 若包内 Makefile 用 `include ../../luci.mk` 这种按 feed 深度推的相对
-          # 路径，挪到 package/zthird/ 后同样会失效，统一改写为 feed 根绝对路径。
-          # （luci-app-wolmon 已知有此问题；extras 的包先检查再改，避免误改。）
-          for d in ZWRT/package/zthird/luci-app-modem-manager-next; do
-            if grep -qE '^\s*include\s+\.\./\.\./luci\.mk' "$d/Makefile" 2>/dev/null; then
-              sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "$d/Makefile"
-              echo "rewrote luci.mk path: $d"
-            fi
-            grep -q 'include ' "$d/Makefile" || { echo "::error::$d/Makefile 异常"; exit 1; }
-          done
+          # 0x5826/openwrt-packages-extras 的插件（linkback / cloudflared / modem-manager）
+          # 已全部从构建中移除，不再克隆该仓库；源码仍保留在 files/luci-apps/ 下备查。
 
           # 它的 Makefile 写的是 `include ../../luci.mk`（按 luci feed 内的目录深度推的），
           # 挪到 package/zthird/ 后该相对路径不成立，会报 "luci.mk: No such file"。
@@ -313,12 +305,21 @@ jobs:
           sh -n "$UCI_DST/99-zzz-no-design-theme" \
             || { echo "::error::99-zzz-no-design-theme 语法错误"; exit 1; }
 
+          # AdGuard Home 首次启动初始化（工作目录权限 / 默认关闭 / sysupgrade 保留），
+          # 直接放进 ZWRT/files 覆盖层，与 wolmon 包解耦。
+          install -d ZWRT/files/etc/uci-defaults
+          install -m 0755 "$GITHUB_WORKSPACE/files/uci-defaults/99-adguardhome-defaults" \
+                          ZWRT/files/etc/uci-defaults/99-adguardhome-defaults
+          sh -n ZWRT/files/etc/uci-defaults/99-adguardhome-defaults \
+            || { echo "::error::99-adguardhome-defaults 语法错误"; exit 1; }
+
           echo "installed uci-defaults:"
           ls -l "$UCI_DST"
 
           {
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
             echo "WOLMON_SHA=$(git -C src-wolmon rev-parse --short=7 HEAD)"
+            echo "ADGUARDHOME_SHA=$(git -C src-adguardhome rev-parse --short=7 HEAD)"
           } >> "$GITHUB_ENV"
 
           echo "--- package/zthird"
@@ -422,6 +423,37 @@ jobs:
         working-directory: ZWRT
         run: |
           ./scripts/feeds update -a
+
+          # AdGuard Home 核心包与 LuCI 应用的服务/配置去重：
+          # packages feed 的 adguardhome 会安装 /etc/init.d/adguardhome + /etc/config/adguardhome（小写），
+          # 与 luci-app 的 /etc/init.d/AdGuardHome（大写）在大小写敏感文件系统上会共存并抢端口。
+          # 这里只移除核心包自带的小写 service/config/uci-defaults，服务生命周期统一交给 LuCI 应用。
+          # 采用容错处理：锚点不匹配只告警，不中断构建（不同 feed 版本安装段格式可能略有差异）。
+          AGH_MK="feeds/packages/net/adguardhome/Makefile"
+          if [ -f "$AGH_MK" ]; then
+            python3 - "$AGH_MK" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          removed = [
+              "\t$(INSTALL_DIR) $(1)/etc/config\n\t$(INSTALL_CONF) ./files/adguardhome.conf $(1)/etc/config/adguardhome\n",
+              "\t$(INSTALL_DIR) $(1)/etc/init.d\n\t$(INSTALL_BIN) ./files/adguardhome.init $(1)/etc/init.d/adguardhome\n",
+              "\t$(INSTALL_DIR) $(1)/etc/uci-defaults\n\t$(INSTALL_BIN) ./files/adguardhome.defaults $(1)/etc/uci-defaults/adguardhome\n",
+              "/etc/adguardhome/adguardhome.yaml\n/etc/config/adguardhome\n",
+          ]
+          for r in removed:
+              s = s.replace(r, "")
+          p.write_text(s)
+          print("adguardhome core recipe: lowercase service/config removed (if present)")
+          PY
+            if grep -q "/etc/init.d/adguardhome" "$AGH_MK"; then
+              echo "::warning::$AGH_MK 仍含小写 init（可能格式变动），请检查"
+            fi
+          else
+            echo "::warning::未找到 $AGH_MK，跳过去重（adguardhome 可能不在 packages feed）"
+          fi
+
           ./scripts/feeds install -a
 
       - name: Restore ccache & dl cache
@@ -490,38 +522,26 @@ jobs:
           # CONFIG_DEVEL=y 同时存在，否则 make defconfig 会把它静默清掉。
           CONFIG_CCACHE=y
 
-          # dae 的 eBPF 程序需要内核 BTF。
-          # 上游 target/linux/generic/config-7.3 里是 `# CONFIG_DEBUG_INFO is not set`，
-          # zte target 没有独立 config（完全继承 generic），所以必须在这里覆盖打开。
-          #
-          # 以 OpenWrt 自己的 Kconfig 为准（config/Config-kernel.in）：
-          #   config KERNEL_DEBUG_INFO_BTF
-          #       depends on KERNEL_DEBUG_INFO && !KERNEL_DEBUG_INFO_REDUCED
-          #       select DWARVES
-          # 只需这三件事，**不要**写 KERNEL_DEBUG_INFO_DWARF4 / KERNEL_BPF_SYSCALL ——
-          # OpenWrt 没有声明这两个符号，写了会被 Kconfig 丢弃并导致符号校验失败
-          # （内核层面的 BPF_SYSCALL、DWARF 版本选择由内核自己的 Kconfig 处理）。
-          #
-          # 特别注意 REDUCED 的默认值：
-          #   config KERNEL_DEBUG_INFO_REDUCED
-          #       default y if !(TARGET_armsr || ... || TARGET_x86_64) || !BUILDBOT
-          # zte_zx279133 不在该白名单里，所以它默认是 y，会直接破坏 BTF 依赖，
-          # 必须显式关掉。
+          # dae / mcfast 的 eBPF 程序需要内核 BTF（上游 generic config 默认关闭 DEBUG_INFO，
+          # zte target 完全继承 generic，必须在此覆盖打开；REDUCED 默认 y 会破坏 BTF，需显式关闭）。
           CONFIG_KERNEL_DEBUG_INFO=y
           # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
           CONFIG_KERNEL_BPF_EVENTS=y
 
-          # 上游内置的 6 个插件（ZTE IPTV / prism / flowproxy / dae / mcfast / lumen）
+          # 上游内置插件：保留 ZTE IPTV + dae / mcfast / lumen（在用）；仅移除 prism / flowproxy。
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
-          CONFIG_PACKAGE_luci-app-prism=y
-          CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
+
+          # AdGuard Home：官方核心 + 中文 LuCI 管理页；默认关闭、不接管 DNS。
+          CONFIG_PACKAGE_adguardhome=y
+          CONFIG_PACKAGE_luci-app-adguardhome=y
+          CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
 
           # 本仓库追加：猫饭面板四件套 + 首页兜底
           CONFIG_PACKAGE_luci-theme-maofan=y
@@ -563,36 +583,15 @@ jobs:
           CONFIG_PACKAGE_luci-app-wolmon=y
 
           # ------------------------------------------------------------------
-          # 来自 0x5826/openwrt-packages-extras 的插件（含前置依赖）
+          # 0x5826/openwrt-packages-extras 的插件已全部移除：
+          #   luci-app-linkback / luci-app-cloudflared-next / luci-app-modem-manager-next
+          # 本精简版不再依赖该仓库；源码仍保留在 files/luci-apps/ 下备查。
           #
-          # 当前只保留蜂窝模块管理。以下两个已移除，连同其功能包一起：
-          #   luci-app-linkback         → linkback（C 守护进程，多 WAN 故障切换）
-          #   luci-app-cloudflared-next → cloudflared-next（预编译二进制，CF Tunnel）
-          #
-          # 为什么移除：
-          #   - linkback 的多 WAN 故障切换与本机实际用法重复（已有 4G 备份链路 +
-          #     mwan 式 metric 优先，并配了 hotplug 自动回切），再叠一层守护进程
-          #     会互相抢着改 default route metric，反而不可控。
-          #   - cloudflared 是 pre-built 二进制（PKG_HASH:=skip，不校验哈希），
-          #     且 PROVIDES/CONFLICTS 都声明了 cloudflared，体积大又不透明；
-          #     本机没有 Cloudflare Tunnel 的实际需求。
-          #
-          # 源码仍保留在 files/luci-apps/ 下，需要时把包名加回 Fetch 步骤的循环
-          # 并在此处打开对应 CONFIG_PACKAGE_* 即可。
-          #
-          # 注意：ucode 全套并非只为这几个插件服务（maofan 面板与 wolmon 的 rpcd
-          # 后端同样依赖），所以即使移除了上述插件，ucode 相关依旧保留。
+          # 注意：ucode 全套并非只为这些插件服务（maofan 面板与 wolmon 的 rpcd
+          # 后端同样依赖），所以 ucode 相关依旧保留。
           # ------------------------------------------------------------------
 
-          # --- 蜂窝模块管理界面 ---
-          # LUCI_DEPENDS: ucode(+fs/ubus/uci) + kmod-usb-net + kmod-usb-serial
-          #               + kmod-usb-serial-option + kmod-usb-net-cdc-ncm
-          #               + kmod-usb-net-cdc-ether + sms-tool
-          # 其中 kmod-usb-* 与 sms-tool 下面显式列出（sms-tool 来自 packages feed
-          # 的 utils/sms-tool，用于收发短信；kmod-usb-net-cdc-ncm 是此前新增）。
-          CONFIG_PACKAGE_luci-app-modem-manager-next=y
-          CONFIG_PACKAGE_sms-tool=y
-          CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y
+          # 蜂窝模块管理（modem-manager-next）与 USB 4G/5G 拨号整套已移除。
 
           # ucode 运行库：maofan 面板与 wolmon 的 rpcd 后端都用 ucode 写，
           # 虽然 LUCI_DEPENDS 会自动带入，但显式写出来可避免 defconfig
@@ -609,56 +608,16 @@ jobs:
           CONFIG_PACKAGE_etherwake=y
 
           # ------------------------------------------------------------------
-          # 4G/5G 模块（USB 上网卡）支持 —— 目标：EC20 插本机 USB 口做 WAN 冗余
-          #
-          # 硬件前提（已在本机实测确认）：
-          #   SoC ZX279133 的 DT 里有 usb@15008000(USB2) 与 usb3@15010000(USB3)，
-          #   status=okay，xHCI 已绑定，注册出 usb1..usb4 四条总线。
-          #   但 DT 的 port@1 里**没有 vbus-supply**，且当前固件缺全部 USB 功能驱动
-          #   （只有 usbcore/usb-storage/usb-common/usb-otg-fsm）。
-          #
-          # 包名均已逐个核对上游源码，不存在猜测：
-          #   usb.mk (package/kernel/linux/modules/usb.mk) → kmod-usb-* 系列
-          #   ZWRT 主树 package/network/utils/{uqmi,comgt,umbim}
-          #   packages feed utils/usbutils
-          #   luci 仓库 protocols/{luci-proto-qmi,luci-proto-3g}
+          # USB 主机与存储（保留 U 盘读写能力）
+          # 已移除整套 USB 4G/5G 拨号：modem-manager、luci-proto-qmi/3g、
+          # kmod-usb-serial(-option/-wwan)、kmod-usb-net(-qmi-wwan/-rndis/
+          # -cdc-ether/-cdc-ncm)、uqmi、comgt、umbim、sms-tool、usbutils。
           # ------------------------------------------------------------------
-
-          # USB 主机控制器
           CONFIG_PACKAGE_kmod-usb-core=y
           CONFIG_PACKAGE_kmod-usb-xhci-hcd=y
           CONFIG_PACKAGE_kmod-usb2=y
           CONFIG_PACKAGE_kmod-usb3=y
-
-          # USB 串口：EC20 的 AT/诊断口（ttyUSB0..3）
-          # option 驱动是 4G 模块识别的关键，缺它 /dev/ttyUSB* 根本不会出现
-          CONFIG_PACKAGE_kmod-usb-serial=y
-          CONFIG_PACKAGE_kmod-usb-serial-option=y
-          CONFIG_PACKAGE_kmod-usb-serial-wwan=y
-
-          # USB 网卡：数据通道
-          # qmi-wwan 出 /dev/cdc-wdm0（首选）
-          # cdc-ether 出 usb0（ECM 模式备用）
-          # rndis 出 usb0（兼容性最差，但部分模块只支持这个）
-          CONFIG_PACKAGE_kmod-usb-net=y
-          CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y
-          CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
-          CONFIG_PACKAGE_kmod-usb-net-rndis=y
-
-          # U 盘支持（顺便验证 USB 通路是否真的能工作）
           CONFIG_PACKAGE_kmod-usb-storage=y
-
-          # 拨号与管理
-          CONFIG_PACKAGE_uqmi=y
-          CONFIG_PACKAGE_comgt=y
-          CONFIG_PACKAGE_umbim=y
-
-          # LuCI 界面
-          CONFIG_PACKAGE_luci-proto-qmi=y
-          CONFIG_PACKAGE_luci-proto-3g=y
-
-          # 排查工具：lsusb
-          CONFIG_PACKAGE_usbutils=y
           EOF
 
           check() {
@@ -672,11 +631,12 @@ jobs:
               CONFIG_PACKAGE_luci-app-zte-iptv \
               CONFIG_PACKAGE_zte-iptv-omcproxy \
               CONFIG_PACKAGE_zte-iptv-msd \
-              CONFIG_PACKAGE_luci-app-prism \
-              CONFIG_PACKAGE_luci-app-flowproxy \
               CONFIG_PACKAGE_dae \
               CONFIG_PACKAGE_mcfast \
               CONFIG_PACKAGE_luci-app-lumen \
+              CONFIG_PACKAGE_adguardhome \
+              CONFIG_PACKAGE_luci-app-adguardhome \
+              CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn \
               CONFIG_PACKAGE_luci-theme-maofan \
               CONFIG_PACKAGE_luci-app-maofan \
               CONFIG_PACKAGE_maofan-data \
@@ -692,23 +652,7 @@ jobs:
               CONFIG_PACKAGE_kmod-usb-xhci-hcd \
               CONFIG_PACKAGE_kmod-usb2 \
               CONFIG_PACKAGE_kmod-usb3 \
-              CONFIG_PACKAGE_kmod-usb-serial \
-              CONFIG_PACKAGE_kmod-usb-serial-option \
-              CONFIG_PACKAGE_kmod-usb-serial-wwan \
-              CONFIG_PACKAGE_kmod-usb-net \
-              CONFIG_PACKAGE_kmod-usb-net-qmi-wwan \
-              CONFIG_PACKAGE_kmod-usb-net-cdc-ether \
-              CONFIG_PACKAGE_kmod-usb-net-rndis \
               CONFIG_PACKAGE_kmod-usb-storage \
-              CONFIG_PACKAGE_uqmi \
-              CONFIG_PACKAGE_comgt \
-              CONFIG_PACKAGE_umbim \
-              CONFIG_PACKAGE_luci-proto-qmi \
-              CONFIG_PACKAGE_luci-proto-3g \
-              CONFIG_PACKAGE_usbutils \
-              CONFIG_PACKAGE_kmod-usb-net-cdc-ncm \
-              CONFIG_PACKAGE_sms-tool \
-              CONFIG_PACKAGE_luci-app-modem-manager-next \
               CONFIG_PACKAGE_ucode \
               CONFIG_PACKAGE_ucode-mod-fs \
               CONFIG_PACKAGE_ucode-mod-uci \
@@ -725,10 +669,8 @@ jobs:
                 FAIL=1
               fi
             done
-            # KERNEL_DEBUG_INFO_BTF 依赖 !KERNEL_DEBUG_INFO_REDUCED；
-            # zte_zx279133 不在上游 BUILDBOT 白名单里，REDUCED 默认是 y，必须确认已关闭。
-            # 注意不要检查 KERNEL_DEBUG_INFO_SPLIT / KERNEL_BPF_SYSCALL /
-            # KERNEL_DEBUG_INFO_DWARF4 —— OpenWrt 的 Config-kernel.in 没声明这些符号。
+            # KERNEL_DEBUG_INFO_BTF 依赖 !KERNEL_DEBUG_INFO_REDUCED；zte_zx279133 默认 REDUCED=y，
+            # 若被打开 BTF 无法生成，dae/mcfast 的 eBPF 程序将不可用。
             if grep -qx 'CONFIG_KERNEL_DEBUG_INFO_REDUCED=y' .config; then
               echo "BAD  CONFIG_KERNEL_DEBUG_INFO_REDUCED 被打开，BTF 将无法生成"
               FAIL=1
@@ -752,11 +694,12 @@ jobs:
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
-          CONFIG_PACKAGE_luci-app-prism=y
-          CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
+          CONFIG_PACKAGE_adguardhome=y
+          CONFIG_PACKAGE_luci-app-adguardhome=y
+          CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
           CONFIG_PACKAGE_luci-theme-maofan=y
           CONFIG_PACKAGE_luci-app-maofan=y
           CONFIG_PACKAGE_maofan-data=y
@@ -772,23 +715,7 @@ jobs:
           CONFIG_PACKAGE_kmod-usb-xhci-hcd=y
           CONFIG_PACKAGE_kmod-usb2=y
           CONFIG_PACKAGE_kmod-usb3=y
-          CONFIG_PACKAGE_kmod-usb-serial=y
-          CONFIG_PACKAGE_kmod-usb-serial-option=y
-          CONFIG_PACKAGE_kmod-usb-serial-wwan=y
-          CONFIG_PACKAGE_kmod-usb-net=y
-          CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y
-          CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
-          CONFIG_PACKAGE_kmod-usb-net-rndis=y
           CONFIG_PACKAGE_kmod-usb-storage=y
-          CONFIG_PACKAGE_uqmi=y
-          CONFIG_PACKAGE_comgt=y
-          CONFIG_PACKAGE_umbim=y
-          CONFIG_PACKAGE_luci-proto-qmi=y
-          CONFIG_PACKAGE_luci-proto-3g=y
-          CONFIG_PACKAGE_usbutils=y
-          CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y
-          CONFIG_PACKAGE_sms-tool=y
-          CONFIG_PACKAGE_luci-app-modem-manager-next=y
           CONFIG_PACKAGE_ucode=y
           CONFIG_PACKAGE_ucode-mod-fs=y
           CONFIG_PACKAGE_ucode-mod-uci=y
@@ -914,8 +841,7 @@ jobs:
           grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_DWARF|BPF_EVENTS)' "$kcfg" || true
 
           if grep -qx 'CONFIG_DEBUG_INFO_BTF=y' "$kcfg"; then
-            echo "OK   内核已启用 BTF（dae 可用）"
-            # 顺手确认 vmlinux 真的带 .BTF 段（配置对但没生成的情况也存在）
+            echo "OK   内核已启用 BTF（dae/mcfast 可用）"
             vml=$(find build_dir -maxdepth 6 -name 'vmlinux' -newer "$kcfg" 2>/dev/null | head -1)
             if [ -z "$vml" ]; then
               vml=$(find build_dir -maxdepth 6 -path '*linux*/vmlinux' 2>/dev/null | head -1)
@@ -928,48 +854,9 @@ jobs:
               fi
             fi
           else
-            echo "::error::内核 BTF 未生效（$kcfg），dae 的 eBPF 功能不可用"
-            echo "--- 诊断 1：目标内核 config 里的 DEBUG_INFO 链路 ---"
+            echo "::error::内核 BTF 未生效（$kcfg），dae/mcfast 的 eBPF 功能不可用"
             grep -E '^CONFIG_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_REDUCED|DEBUG_INFO_SPLIT|DEBUG_INFO_DWARF|DEBUG_INFO_NONE|BPF_SYSCALL|DEBUG_INFO_COMPRESSED)' "$kcfg" || true
-
-            echo "--- 诊断 2：逐条核对 BTF 的依赖 ---"
-            # 分两层看：
-            #   OpenWrt 层 (config/Config-kernel.in)：
-            #     depends on KERNEL_DEBUG_INFO && !KERNEL_DEBUG_INFO_REDUCED
-            #   内核层 (lib/Kconfig.debug)：
-            #     !DEBUG_INFO_SPLIT && !DEBUG_INFO_REDUCED
-            #     BPF_SYSCALL / PAHOLE_VERSION>=116 / DWARF4 或 pahole>=121
-            chk_ok()  { grep -qx "$1=y" "$kcfg" && echo "  OK   $1=y" || { echo "  FAIL $1 不是 y"; return 1; }; }
-            chk_off() { grep -qx "$1=y" "$kcfg" && { echo "  FAIL $1=y（必须关闭，会阻止 BTF）"; return 1; } || echo "  OK   $1 已关闭"; }
-
-            DFAIL=0
-            chk_ok  CONFIG_DEBUG_INFO          || DFAIL=1
-            chk_off CONFIG_DEBUG_INFO_REDUCED  || DFAIL=1
-            chk_off CONFIG_DEBUG_INFO_SPLIT    || DFAIL=1
-            # BPF_SYSCALL 是内核侧依赖；若为 n 则 BTF 必然被丢弃
-            if grep -qx 'CONFIG_BPF_SYSCALL=y' "$kcfg"; then
-              echo "  OK   CONFIG_BPF_SYSCALL=y"
-            else
-              echo "  FAIL CONFIG_BPF_SYSCALL 不是 y（内核侧 BTF 依赖）"
-              DFAIL=1
-            fi
-            # DWARF 版本：DWARF4 直接可用；TOOLCHAIN_DEFAULT 需要 pahole>=121
-            if grep -qx 'CONFIG_DEBUG_INFO_DWARF4=y' "$kcfg"; then
-              echo "  OK   CONFIG_DEBUG_INFO_DWARF4=y"
-            elif grep -qx 'CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y' "$kcfg"; then
-              echo "  WARN 用的是 TOOLCHAIN_DEFAULT：若 pahole < 121 则 BTF 无法生成"
-            else
-              echo "  WARN 未见 DWARF4 / TOOLCHAIN_DEFAULT，请查看上面的完整 DEBUG_INFO 列表"
-            fi
-
-            echo "--- 诊断 3：宿主 pahole 版本（需 >= 116，TOOLCHAIN_DEFAULT 需 >= 121）---"
-            pahole --version 2>/dev/null || echo "  pahole 未安装（KERNEL_DEBUG_INFO_BTF 会 select DWARVES 自动带上）"
-
-            echo "--- 诊断 4：上游默认对照 ---"
-            echo "  target/linux/generic/config-7.3: # CONFIG_DEBUG_INFO is not set"
-            echo "  zte target 无独立 config，完全继承 generic；靠 .config 的 CONFIG_KERNEL_* 覆盖。"
-            echo "  OpenWrt 侧 KERNEL_DEBUG_INFO_BTF 只依赖 KERNEL_DEBUG_INFO 与 !KERNEL_DEBUG_INFO_REDUCED。"
-            [ "$DFAIL" -eq 0 ] && echo "  （以上依赖均满足，但 BTF 仍未生效，需检查 pahole 版本或内核构建日志）"
+            pahole --version 2>/dev/null || echo "  pahole 未安装"
             exit 1
           fi
 
@@ -1000,16 +887,13 @@ jobs:
           FAILP=0
           for p in \
             luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd \
-            luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen \
+            dae mcfast luci-app-lumen \
+            adguardhome luci-app-adguardhome luci-i18n-adguardhome-zh-cn \
             luci-theme-maofan luci-app-maofan \
             maofan-data maofan-stun luci-mod-dashboard \
             kmod-wireguard wireguard-tools luci-proto-wireguard \
             luci-app-wolmon etherwake \
-            kmod-usb-core kmod-usb-xhci-hcd kmod-usb-serial-option \
-            kmod-usb-net-qmi-wwan uqmi comgt usbutils \
-            luci-proto-qmi luci-proto-3g \
-            kmod-usb-net-cdc-ncm sms-tool \
-            luci-app-modem-manager-next \
+            kmod-usb-core kmod-usb-xhci-hcd kmod-usb-storage \
             ucode ucode-mod-fs ucode-mod-uci ucode-mod-ubus
           do
             if grep -qE "^${p}([[:space:]]|$)" "$man"; then
@@ -1077,7 +961,7 @@ jobs:
 
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **${DEVICE_LABEL} full（上游 6 插件 + 猫饭主题与面板 + WireGuard + WoL）** 固件。
+          **${DEVICE_LABEL} full（ZTE IPTV + dae/mcfast/lumen + AdGuard Home + 猫饭面板 + WireGuard + WoL）** 固件。
 
           | 项目 | 内容 |
           |---|---|
@@ -1085,14 +969,11 @@ jobs:
           | 设备 | \`${DEVICE}\`（ZTE ZXHN F7005MV3） |
           | 构建 | [run #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) |
 
-          ### 上游内置插件
+          ### 插件
 
           - \`luci-app-zte-iptv\` + \`zte-iptv-omcproxy\` + \`zte-iptv-msd\` — ZTE IPTV（二层桥 / fw4 组播代理 / MSD Hub）
-          - \`luci-app-prism\` — 轻量透明代理路由 + NPU TUN 直通
-          - \`luci-app-flowproxy\` — FlowProxy 流量分流
-          - \`dae\` — eBPF 透明代理（已启用内核 BTF）
-          - \`mcfast\` — 组播入口 eBPF 快转
-          - \`luci-app-lumen\` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
+          - \`dae\` + \`mcfast\` + \`luci-app-lumen\` — eBPF 透明代理（已启用内核 BTF）/ 组播入口快转 / 轻量边缘网关
+          - \`adguardhome\` + \`luci-app-adguardhome\` — AdGuard Home 官方核心 + 中文 LuCI 管理页（默认关闭，不接管 DNS）
 
           ### 本仓库追加
 
@@ -1155,7 +1036,7 @@ jobs:
             echo ""
             echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA}\`"
             echo "- 设备: \`${DEVICE}\`"
-            echo "- 面板: \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` + 上游 6 插件"
+            echo "- 面板: \`luci-app-maofan\` + \`maofan-data\` + \`maofan-stun\` + ZTE IPTV + AdGuard Home"
             echo "- 主题: \`luci-theme-maofan@${MAOFAN_SHA:-unknown}\`"
             echo "- VPN: \`kmod-wireguard\` + \`wireguard-tools\` + \`luci-proto-wireguard\`"
             echo "- WoL: \`luci-app-wolmon@${WOLMON_SHA:-unknown}\`"

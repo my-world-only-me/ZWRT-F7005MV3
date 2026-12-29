@@ -71,5 +71,17 @@
 		"depends": {
 			"acl": [ "luci-app-zte-sqm" ]
 		}
+	},
+
+	"admin/system/flash": {
+		"title": "备份更新",
+		"order": 70,
+		"action": {
+			"type": "view",
+			"path": "system/flash"
+		},
+		"depends": {
+			"acl": [ "luci-mod-system-flash" ]
+		}
 	}
 }

@@ -1,0 +1,25 @@
+#!/bin/sh
+# AdGuard Home 首次启动初始化：
+#  - 确保工作目录 /etc/AdGuardHome 存在且属主/权限正确
+#  - 默认关闭服务，且不接管 dnsmasq / 53 端口（redirect=none）
+#  - 将 /etc/AdGuardHome 写入 sysupgrade 保留清单
+# 幂等：可重复执行，不改动目录内已有数据。
+
+mkdir -p /etc/AdGuardHome
+chown root:root /etc/AdGuardHome 2>/dev/null || true
+chmod 0755 /etc/AdGuardHome 2>/dev/null || true
+
+if [ -f /etc/config/AdGuardHome ]; then
+	uci -q set AdGuardHome.AdGuardHome.enabled='0' || true
+	uci -q set AdGuardHome.AdGuardHome.redirect='none' || true
+	uci -q set AdGuardHome.AdGuardHome.workdir='/etc/AdGuardHome' || true
+	uci -q get AdGuardHome.AdGuardHome.upprotect 2>/dev/null | grep -Fxq '/etc/AdGuardHome' \
+		|| uci -q add_list AdGuardHome.AdGuardHome.upprotect='/etc/AdGuardHome' || true
+	uci -q commit AdGuardHome || true
+fi
+
+mkdir -p /lib/upgrade/keep.d
+printf '%s\n' /etc/AdGuardHome > /lib/upgrade/keep.d/luci-app-adguardhome
+chmod 0644 /lib/upgrade/keep.d/luci-app-adguardhome
+
+exit 0
