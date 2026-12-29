@@ -204,6 +204,7 @@ jobs:
           git clone --depth 1 --branch main https://github.com/huladabang/luci-theme-maofan.git src-maofan
           git clone --depth 1 --branch main https://github.com/my1639963/luci-app-wolmon.git src-wolmon
           git clone --depth 1 --branch main https://github.com/MinimaxFlora/luci-app-adguardhome.git src-adguardhome
+          git clone --depth 1 --branch main https://github.com/Lancenas/luci-app-cloudflared.git src-cloudflared
 
           mkdir -p ZWRT/package/zthird
 
@@ -237,7 +238,26 @@ jobs:
             grep -q "option enabled '0'" "$AGH_CFG" \
               || echo "::warning::AdGuardHome 默认未关闭，将在首次启动的 uci-defaults 中纠正"
           fi
+          # 日志页布局修正：把 reverse/localtime 选择框移到右下角按钮旁（覆盖上游 log.js）
+          AGH_LOG="ZWRT/package/zthird/luci-app-adguardhome/htdocs/luci-static/resources/view/AdGuardHome/log.js"
+          if [ -f "$AGH_LOG" ]; then
+            install -m 0644 "$GITHUB_WORKSPACE/files/patches/adguardhome-log.js" "$AGH_LOG"
+            echo "patched AdGuardHome log.js (checkbox -> bottom-right buttons)"
+          else
+            echo "::warning::未找到 $AGH_LOG，跳过日志页布局补丁"
+          fi
           echo "prepared luci-app-adguardhome"
+
+          # lancenas/luci-app-cloudflared：新版 JS LuCI 的 Cloudflared 隧道管理（纯脚本/JS，无编译）。
+          # 二进制不随固件打包，由界面“升级”页从 Cloudflare 官方 Release 下载并校验 SHA-256。
+          cp -a src-cloudflared ZWRT/package/zthird/luci-app-cloudflared
+          rm -rf ZWRT/package/zthird/luci-app-cloudflared/.git \
+                 ZWRT/package/zthird/luci-app-cloudflared/.github \
+                 ZWRT/package/zthird/luci-app-cloudflared/docs \
+                 ZWRT/package/zthird/luci-app-cloudflared/scripts
+          test -f ZWRT/package/zthird/luci-app-cloudflared/Makefile \
+            || { echo "::error::luci-app-cloudflared Makefile 缺失"; exit 1; }
+          echo "prepared luci-app-cloudflared"
 
           # luci-app-wolmon：包在 src/luci-app-wolmon 子目录（不是仓库根）
           cp -a src-wolmon/src/luci-app-wolmon ZWRT/package/zthird/luci-app-wolmon
@@ -320,6 +340,7 @@ jobs:
             echo "MAOFAN_SHA=$(git -C src-maofan rev-parse --short=7 HEAD)"
             echo "WOLMON_SHA=$(git -C src-wolmon rev-parse --short=7 HEAD)"
             echo "ADGUARDHOME_SHA=$(git -C src-adguardhome rev-parse --short=7 HEAD)"
+            echo "CLOUDFLARED_SHA=$(git -C src-cloudflared rev-parse --short=7 HEAD)"
           } >> "$GITHUB_ENV"
 
           echo "--- package/zthird"
@@ -538,10 +559,16 @@ jobs:
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
 
-          # AdGuard Home：官方核心 + 中文 LuCI 管理页；默认关闭、不接管 DNS。
-          CONFIG_PACKAGE_adguardhome=y
+          # AdGuard Home：只装中文 LuCI 管理页 + 翻译；核心二进制不打包进固件，
+          # 由管理页首次启动/“更新核心”时从官方 Release 下载（对齐下游，省 ~7MB）。
           CONFIG_PACKAGE_luci-app-adguardhome=y
           CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
+
+          # Cloudflared 隧道（Lancenas/luci-app-cloudflared）：JS LuCI 界面；二进制运行时下载
+          CONFIG_PACKAGE_luci-app-cloudflared=y
+          CONFIG_PACKAGE_rpcd-mod-file=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_ca-bundle=y
 
           # 本仓库追加：猫饭面板四件套 + 首页兜底
           CONFIG_PACKAGE_luci-theme-maofan=y
@@ -634,9 +661,12 @@ jobs:
               CONFIG_PACKAGE_dae \
               CONFIG_PACKAGE_mcfast \
               CONFIG_PACKAGE_luci-app-lumen \
-              CONFIG_PACKAGE_adguardhome \
               CONFIG_PACKAGE_luci-app-adguardhome \
               CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn \
+              CONFIG_PACKAGE_luci-app-cloudflared \
+              CONFIG_PACKAGE_rpcd-mod-file \
+              CONFIG_PACKAGE_curl \
+              CONFIG_PACKAGE_ca-bundle \
               CONFIG_PACKAGE_luci-theme-maofan \
               CONFIG_PACKAGE_luci-app-maofan \
               CONFIG_PACKAGE_maofan-data \
@@ -697,9 +727,12 @@ jobs:
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
-          CONFIG_PACKAGE_adguardhome=y
           CONFIG_PACKAGE_luci-app-adguardhome=y
           CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
+          CONFIG_PACKAGE_luci-app-cloudflared=y
+          CONFIG_PACKAGE_rpcd-mod-file=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_ca-bundle=y
           CONFIG_PACKAGE_luci-theme-maofan=y
           CONFIG_PACKAGE_luci-app-maofan=y
           CONFIG_PACKAGE_maofan-data=y
@@ -888,7 +921,8 @@ jobs:
           for p in \
             luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd \
             dae mcfast luci-app-lumen \
-            adguardhome luci-app-adguardhome luci-i18n-adguardhome-zh-cn \
+            luci-app-adguardhome luci-i18n-adguardhome-zh-cn \
+            luci-app-cloudflared rpcd-mod-file curl ca-bundle \
             luci-theme-maofan luci-app-maofan \
             maofan-data maofan-stun luci-mod-dashboard \
             kmod-wireguard wireguard-tools luci-proto-wireguard \
@@ -973,7 +1007,8 @@ jobs:
 
           - \`luci-app-zte-iptv\` + \`zte-iptv-omcproxy\` + \`zte-iptv-msd\` — ZTE IPTV（二层桥 / fw4 组播代理 / MSD Hub）
           - \`dae\` + \`mcfast\` + \`luci-app-lumen\` — eBPF 透明代理（已启用内核 BTF）/ 组播入口快转 / 轻量边缘网关
-          - \`adguardhome\` + \`luci-app-adguardhome\` — AdGuard Home 官方核心 + 中文 LuCI 管理页（默认关闭，不接管 DNS）
+          - \`luci-app-adguardhome\` + \`luci-i18n-adguardhome-zh-cn\` — AdGuard Home 中文管理页（默认关闭，不接管 DNS；核心二进制由页面运行时下载，不占固件）
+          - \`luci-app-cloudflared\` — Cloudflared 隧道管理界面（JS LuCI；cloudflared 二进制由“升级”页运行时下载）
 
           ### 本仓库追加
 
